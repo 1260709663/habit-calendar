@@ -8,7 +8,7 @@
  *
  * 它按顺序做这些事，任何一步失败就停下：
  *   1. 工作区必须干净（先把改动 commit 掉）
- *   2. 应用文件有变更时，自动把 sw.js 的 CACHE 版本号 +1
+ *   2. PWA 文件有变更时，自动把 sw.js 的 CACHE 版本号 +1
  *   3. 跑全部测试
  *   4. 打标签 vN（N 自增）
  *   5. 推送（失败自动重试）
@@ -21,8 +21,9 @@ const fs = require('fs');
 const path = require('path');
 
 const ROOT = path.join(__dirname, '..');
-const APP_FILE = 'habit-calendar.html';
 const SW_FILE = 'sw.js';
+const PWA_FILES = ['index.html', 'habit-calendar.html', 'manifest.json',
+  'icon-192.png', 'icon-512.png', 'icon-maskable.png', SW_FILE];
 const PAGES = process.env.PAGES_URL || 'https://1260709663.github.io/habit-calendar/';
 const args = process.argv.slice(2);
 const DRY = args.includes('--dry-run');
@@ -97,7 +98,7 @@ async function fetchPage(url) {
 
   // 2. 判断是否需要 bump sw
   step(2, '检查缓存版本号');
-  const appChanged = git(['diff', '--name-only', 'origin/main..HEAD', '--', APP_FILE]) !== '';
+  const appChanged = git(['diff', '--name-only', 'origin/main..HEAD', '--', ...PWA_FILES]) !== '';
   const swNow = /CACHE\s*=\s*'([^']+)'/.exec(fs.readFileSync(path.join(ROOT, SW_FILE), 'utf8'));
   if (!swNow) die(SW_FILE + ' 里找不到 CACHE 版本号');
   const cur = swNow[1];
@@ -160,14 +161,16 @@ async function fetchPage(url) {
 
   // 6. 校验线上
   step(6, '校验线上文件');
-  const local = fs.readFileSync(path.join(ROOT, APP_FILE));
+  const local = PWA_FILES.map((file) => [file, fs.readFileSync(path.join(ROOT, file))]);
   const deadline = Date.now() + 180000;
   let ok = false;
   while (Date.now() < deadline) {
     try {
-      const remoteBuf = await fetchPage(PAGES + APP_FILE);
-      if (remoteBuf.equals(local)) { ok = true; break; }
-      note('线上还是旧版本（' + remoteBuf.length + ' / ' + local.length + ' 字节），等待构建…');
+      const served = await Promise.all(local.map(async ([file, content]) =>
+        (await fetchPage(PAGES + file)).equals(content) ? '' : file));
+      const stale = served.filter(Boolean);
+      if (!stale.length) { ok = true; break; }
+      note('等待线上文件更新：' + stale.join('、'));
     } catch (e) {
       note('拉取失败: ' + e.message);
     }

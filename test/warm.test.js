@@ -28,12 +28,18 @@ module.exports.run = async (t) => {
   t.ok(sum.indexOf('W3') === 0, '摘要应带 W3 前缀，实际 ' + sum);
   t.contains(sum, '100×8×2', '摘要只应显示工作组');
   t.contains($('#tDay .daysum').textContent, '含 3 组热身', '当日摘要没标热身组数');
-  t.contains($('#tDay .daysum').textContent, '容量 1.6 吨', '容量只应统计工作组 100×8×2');
+  t.contains($('#tDay .daysum').textContent, '已完成 0/2 组', '热身不应计入计划工作组数');
+  t.contains($('#tDay .daysum').textContent, '实际容量 0 kg', '未完成的工作组应为 0 容量');
 
   // 热身组打勾也要起表
   click(lastItem().querySelectorAll('.setcheck')[0]);
   t.eq($('#restBar').hidden, false, '热身组打勾没有起表');
   click($('#restSkip'));
+  t.contains($('#tDay .daysum').textContent, '实际容量 0 kg', '勾选热身组不应增加容量');
+  click(lastItem().querySelectorAll('.setcheck')[3]);
+  click(lastItem().querySelectorAll('.setcheck')[4]);
+  t.contains($('#tDay .daysum').textContent, '已完成 2/2 组', '只统计两组已完成工作组');
+  t.contains($('#tDay .daysum').textContent, '实际容量 1.6 吨', '容量只应统计工作组 100×8×2');
 
   // 改组数 → 1 组
   click(lastItem().querySelector('[data-act="warm"]'));

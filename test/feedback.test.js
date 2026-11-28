@@ -1,0 +1,124 @@
+module.exports.run = async (t) => {
+  const app = t.boot({ seed: { schemaVersion: 4, sessions: {} } });
+  const { $, $$, win, click, setVal, addEx, stored, items, checks } = app;
+  const card = (phase) => $('#tDay .feedback-card[data-phase="' + phase + '"]');
+  const field = (phase, selector) => $(selector, card(phase));
+  const action = (phase, name) => click(field(phase, '[data-feedback-act="' + name + '"]'));
+  const feedback = () => stored().sessions[t.dk(0)].feedback;
+  const row = (site) => $$('#feedbackSummary tbody tr').find((tr) => tr.querySelector('th').textContent === site);
+  const change = (el, value) => {
+    el.value = String(value);
+    el.dispatchEvent(new win.Event('change', { bubbles: true }));
+  };
+  const addPain = (phase, site, custom = false) => {
+    change(field(phase, '[data-feedback="pick"]'), custom ? 'custom' : site);
+    if (custom) field(phase, '[data-custom-site]').value = site;
+    action(phase, 'add');
+  };
+  const pain = (phase, i) => field(phase, '[data-feedback="pain"][data-pain-index="' + i + '"]');
+
+  t.eq(card('post'), null, '训练结束前不显示新的训练后表单');
+  click(field('pre', 'summary'));
+  t.ok(card('pre').open, '训练前反馈可折叠');
+  change(field('pre', '[data-feedback="fatigue"]'), 0);
+  t.eq(feedback().pre.fatigue, 0, '疲劳 0 表示明确评分');
+  t.eq(feedback().post.fatigue, null, '训练后疲劳默认未填');
+  t.contains($('.feedback-fatigue').textContent, '训练前 0/10 · 训练后 未填写 · 变化 数据不足', '缺一侧不计算变化');
+  t.eq($('#trainClock'), null, '仅填反馈不启动训练');
+  t.eq($('#tPill').textContent, '本周 0 练', '只有身体反馈的日期不增加训练次数');
+  t.eq($('#tDay .prbadge'), null, '只有身体反馈时无 PR');
+  t.eq($('#tBody .rrow[data-part="胸"] b').textContent, '未记录', '只有反馈时无恢复负荷');
+  t.ok(!!$('#tDays .today .feedback-dot'), '仅有反馈的日期可从日历识别');
+
+  action('pre', 'none');
+  t.eq(feedback().pre.painRecorded, true, '明确无疼痛的标记为 true');
+  t.eq(feedback().pre.pains.length, 0, '明确无痛的部位列表为空');
+  action('pre', 'clear');
+  t.eq(feedback().pre.painRecorded, false, '清除后恢复为未填写');
+  addPain('pre', '左肩部');
+  addPain('pre', '右肩部');
+  change(pain('pre', 0), 0);
+  change(pain('pre', 1), 3);
+  t.eq(JSON.stringify(feedback().pre.pains), '[{"site":"左肩部","score":0},{"site":"右肩部","score":3}]',
+    '多部位、左右侧和单个部位明确评分 0 均可保存');
+  t.contains(row('左肩部').textContent, '0/10未填写数据不足', '零分与未填写不能混算');
+  setVal(field('pre', 'textarea'), '训练前备注');
+
+  click($('#tDay [data-act="startTrain"]'));
+  t.ok(!!$('#trainClock'), '填写反馈不影响开始训练');
+  t.eq(card('pre').open, true, '开始训练后保留折叠状态');
+  change(field('pre', '[data-feedback="fatigue"]'), 2);
+  t.eq(feedback().pre.fatigue, 2, '训练开始后仍可编辑训练前反馈');
+  addEx('卧推', '胸', 60, 8, 1);
+  click(checks(0)[0]);
+  click($('#endNo'));
+  addEx('杠铃划船', '背', 40, 10, 1);
+  const endingAt = win.Date.now();
+  click($('#tDay [data-act="stopTrain"]'));
+  const endAt = stored().sessions[t.dk(0)].endAt;
+  t.ok(endAt >= endingAt && endAt <= win.Date.now(), '结束时间以点击结束为准');
+  click(field('post', 'summary'));
+  t.eq(field('post', '[data-feedback="fatigue"]').value, '', '训练后必须主动选择分数');
+  change(field('post', '[data-feedback="fatigue"]'), 0);
+  t.contains($('.feedback-fatigue').textContent, '训练前 2/10 · 训练后 0/10 · 变化 -2', '疲劳变化为后减前');
+
+  action('post', 'none');
+  t.contains(row('右肩部').textContent, '3/100/10-3', '阶段明确无痛可为对比中的部位提供 0');
+  action('post', 'suggest');
+  t.eq(pain('post', 0).value, '', '沿用部位名时不复制训练前分数');
+  t.contains(row('右肩部').textContent, '3/10未填写数据不足', '只填一侧某部位时不会推断其他部位为 0');
+  change(pain('post', 0), 1);
+  t.contains(row('左肩部').textContent, '0/101/10+1', '两侧明确填写时计算正变化');
+  addPain('post', '右膝部');
+  change(pain('post', 1), 4);
+  change(field('post', '[data-feedback="site"][data-pain-index="1"]'), '左膝部');
+  t.eq(feedback().post.pains[1].site, '左膝部', '可编辑训练后新增部位');
+  const renamed = field('post', '[data-feedback="site"][data-pain-index="1"]');
+  renamed.focus();
+  setVal(renamed, '左膝内侧');
+  win.dispatchEvent(new win.Event('pagehide'));
+  t.eq(feedback().post.pains[1].site, '左膝部', '离页时未提交的改名不改变正式记录');
+  const draftReload = t.boot({ seed: stored(), painDraft: win.sessionStorage.getItem('gym-pain-site-draft-v4') });
+  const reopenedSite = draftReload.$('[data-phase="post"] [data-feedback="site"][data-pain-index="1"]');
+  t.eq(reopenedSite.value, '左膝内侧', '尚未失焦便离开页面也可恢复有效草稿');
+  reopenedSite.dispatchEvent(new draftReload.win.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+  const committedPain = draftReload.stored().sessions[t.dk(0)].feedback.post.pains[1];
+  t.eq(committedPain.site, '左膝内侧', '恢复后的草稿可以显式提交');
+  t.eq(committedPain.score, 4, '提交草稿保留原分数');
+  draftReload.close();
+  t.eq(feedback().post.pains[1].score, 4, '改名时保留原分数');
+  click(field('post', '[data-feedback-act="remove"][data-pain-index="1"]'));
+  t.eq(feedback().post.pains.length, 1, '可以单独删除部位');
+
+  const payload = '<img src=x onerror="alert(1)">';
+  addPain('post', payload, true);
+  setVal(field('post', 'textarea'), '\n</textarea>' + payload);
+  t.eq($('#feedbackSummary img'), null, '总结按纯文本展示自定义部位和备注');
+  t.contains($('#feedbackSummary').textContent, payload, '保留用户输入的文本');
+  t.eq(field('post', '[data-muscle="背"]'), null, '未完成动作不生成肌群评分项');
+  t.eq(field('post', '[data-muscle="肩"]'), null, '次要肌群不生成评分项');
+  change(field('post', '[data-muscle="胸"]'), 0);
+  click($('#tDay .feelbtn[data-v="ok"]'));
+  t.eq(stored().sessions[t.dk(0)].feel, 'ok', '原有训练感受仍然保存');
+  t.contains($('#feedbackSummary').textContent, '训练感受 · 刚好', '总结显示原有 feel');
+  t.eq(stored().sessions[t.dk(0)].endAt, endAt, '填写反馈不调整结束时间');
+  t.eq(field('post', 'img'), null, '复渲染后编辑表单同样安全');
+
+  if (!items()[0].classList.contains('open')) click(items()[0].querySelector('.itemhead'));
+  click(items()[0].querySelector('[data-act="delItem"]'));
+  t.eq(feedback().post.muscleFeedback.胸, 0, '删掉对应动作仍保留已记录的刺激感');
+  t.contains($('#feedbackSummary').textContent, '主观刺激感 · 胸 0/10', '历史刺激感仍显示');
+  click($('#clearDay'));
+  t.eq(stored().sessions[t.dk(0)].items.length, 0, '清空训练移除动作');
+  t.eq(feedback().post.muscleFeedback.胸, 0, '清空训练保留独立身体反馈');
+  t.eq($('#tPill').textContent, '本周 0 练', '训练清空后有反馈也不计训练次数');
+
+  const save = stored();
+  t.eq(app.errors.length, 0, '运行期报错: ' + app.errors.join(' | '));
+  app.close();
+  const reloaded = t.boot({ seed: save });
+  t.contains(reloaded.$('#feedbackSummary').textContent, payload, '无动作的身体反馈刷新后仍完整');
+  t.eq(reloaded.$('#tDay .feedback-card[data-phase="post"] textarea').value, '\n</textarea>' + payload, '备注含开头换行时也完整恢复');
+  t.eq(reloaded.$('#tDay .feedback-card[data-phase="post"] img'), null, '刷新后输入控件不会注入 HTML');
+  reloaded.close();
+};

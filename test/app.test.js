@@ -41,9 +41,12 @@ module.exports.run = async (t) => {
   t.ok(!!it1, '辅助动作没添加成功');
   t.contains(it1.querySelector('.isets').textContent, '辅', '辅助摘要缺前缀');
   t.contains($('#tDay .daysum').textContent, '容量 0 kg', '辅助动作不该计入容量');
-  t.ok(it1.classList.contains('pr'), '35kg 比历史 40kg 更轻，应判定为 PR');
+  t.eq(it1.classList.contains('pr'), false, '计划的 35kg 助力还不构成 PR');
   ensureOpen();
   t.contains(Array.from($$('#tDay .setrow span')).map((x) => x.textContent).join('|'), '辅助 kg ×', '组行没标注「辅助」');
+  click(checks(0)[0]);
+  t.ok(items()[0].classList.contains('pr'), '完成 35kg 助力后应判定为 PR');
+  click($('#restSkip'));
 
   // 2. 复合动作带出次要部位
   addEx('卧推', '胸', 60, 8, 2);

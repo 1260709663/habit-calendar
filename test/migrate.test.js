@@ -29,7 +29,7 @@ module.exports.run = async (t) => {
   app.ensureOpen();
   app.click(app.lastItem().querySelector('.setcheck'));
   const saved = app.stored();
-  t.eq(saved.schemaVersion, 3, '落盘时应写入当前 schemaVersion');
+  t.eq(saved.schemaVersion, 4, '落盘时应写入当前 schemaVersion');
 
   const it0 = saved.sessions[dk(-2)].items[0];
   t.eq(it0.sets[0].length, 5, 'sets 应补齐到 5 位');
@@ -54,23 +54,24 @@ module.exports.run = async (t) => {
   t.eq(app2.items().length, 2, '显式 v1 存档应读出 2 个动作');
 
   // 3. 已经是当前版本：迁移应幂等，不重复处理
-  const v3 = JSON.parse(JSON.stringify(saved));
-  const app3 = t.boot({ seed: v3 });
+  const current = JSON.parse(JSON.stringify(saved));
+  const app3 = t.boot({ seed: current });
   t.eq(app3.errors.length, 0, 'v3 存档加载报错: ' + app3.errors.join(' | '));
   app3.goDay(-2);
   app3.ensureOpen();
   app3.click(app3.lastItem().querySelector('.setcheck'));
   const saved3 = app3.stored();
   t.eq(saved3.sessions[dk(-2)].items[0].sets[0].length, 5, '重复迁移不应改变 sets 长度');
-  t.eq(saved3.schemaVersion, 3, 'schemaVersion 应保持 3');
+  t.eq(saved3.schemaVersion, 4, 'schemaVersion 应保持 4');
 
-  // 4. 来自更新版本的存档：不该崩，能降级读取
-  const future = JSON.parse(JSON.stringify(v3));
+  // 4. 未来版本保留原始数据，禁止旧应用降级写回。
+  const future = JSON.parse(JSON.stringify(current));
   future.schemaVersion = 99;
   const app4 = t.boot({ seed: future });
   t.eq(app4.errors.length, 0, '未来版本存档加载报错: ' + app4.errors.join(' | '));
-  app4.goDay(-2);
-  t.eq(app4.items().length, 2, '未来版本存档仍应读出数据');
+  t.contains(app4.$('#tDataWarn').textContent, '较新版本', '提示使用对应版本');
+  app4.click(app4.$('#tDay [data-type="push"]'));
+  t.eq(app4.stored().schemaVersion, 99, '未来版本数据不应被覆写');
 
   app.close();
   app2.close();

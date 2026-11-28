@@ -121,6 +121,7 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
 .tday.today{box-shadow:inset 0 0 0 2px var(--ink)}
 .tday.sel{outline:2px solid #3b6fe0;outline-offset:1px}
 .tday .dot{position:absolute;left:50%;bottom:5px;transform:translateX(-50%)}
+.tday .feedback-dot{background:transparent;border:1px solid var(--muted)}
 .tday:disabled{opacity:.3}
 .cal .blank{aspect-ratio:auto;height:40px}
 .legend{display:flex;gap:14px;justify-content:center;flex-wrap:wrap;margin-top:12px;font-size:12px;color:var(--muted)}
@@ -258,6 +259,29 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
 .feelbtn:hover{border-color:#3b6fe0;color:#3b6fe0}
 .feelbtn.on{background:#3b6fe0;border-color:transparent;color:#fff}
 .feelcard .fhint{font-size:11px;color:var(--muted);margin-left:auto}
+.feedback-card,.feedback-summary{margin-top:10px;padding:10px 12px;border:1px solid var(--line);
+  border-radius:12px;font-size:13px}
+.feedback-card summary{cursor:pointer;font-weight:600;min-height:32px;padding:6px 0}
+.feedback-fields,.feedback-pain{display:grid;gap:8px;margin-top:8px}
+.feedback-card label,.feedback-pain-add,.feedback-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.feedback-card input,.feedback-card select,.feedback-card textarea{min-width:0;min-height:38px;
+  border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);padding:6px 8px;font:inherit}
+.feedback-card textarea{width:100%;min-height:62px;resize:vertical}
+.feedback-pain-row{display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:center;gap:6px}
+.feedback-pain-add select,.feedback-pain-add input{flex:1 1 120px}
+.feedback-card .mini{min-height:38px}
+.feedback-card :focus-visible{outline:2px solid #4f8cff88;outline-offset:2px}
+.feedback-summary h3{font-size:14px}
+.feedback-summary p{margin:6px 0;overflow-wrap:anywhere}
+.feedback-summary table{width:100%;border-collapse:collapse;table-layout:fixed;font-size:12px}
+.feedback-summary th,.feedback-summary td{padding:5px 4px;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+.feedback-summary th:first-child,.feedback-summary td:first-child{width:34%;text-align:left}
+.feedback-summary td{text-align:center}
+.feedback-note{white-space:pre-wrap}
+@media (max-width:560px){
+  .feedback-card summary,.feedback-card .mini,.feedback-card input,.feedback-card select{min-height:44px}
+  .feedback-card input,.feedback-card select,.feedback-card textarea{font-size:16px}
+}
 .trainbar .est{color:var(--muted);font-size:11px}
 .addrow input,.addrow select{border:1px solid var(--line);border-radius:8px;background:transparent;
   color:var(--ink);padding:7px 9px;font:inherit;font-size:13px;min-width:0}
@@ -402,7 +426,7 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
       </div>
       <div class="pill" id="tPill"></div>
     </div>
-    <div id="tWarn" class="warn" hidden>浏览器禁止了本地存储，训练记录无法保存。</div>
+    <div id="tDataWarn" class="warn" role="status" hidden></div>
 
     <div class="train-grid">
       <div>
@@ -840,7 +864,8 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
   const $ = (s, r) => (r || document).querySelector(s);
 
   /* ---- 常量 ---- */
-  const TKEY = 'gym-log-v1';
+  const LEGACY_TKEY = 'gym-log-v1';
+  const TKEY = 'gym-log-v4';
   const HKEY = 'habit-calendar-v1';
   const EXPORT_KEY = 'gym-last-export';
   const SNOOZE_KEY = 'gym-backup-snooze';
@@ -851,17 +876,22 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
     { id: 'legs', label: '蹲', color: '#f08c2e' },
   ];
   const PLAN_COLORS = ['#4f8cff', '#22b573', '#f08c2e', '#9b6bff', '#e05a8f', '#12a8b8', '#e0b13a', '#7c8798'];
-  let TYPES = {};
+  let TYPES = Object.create(null);
   let ORDER = [];
   let AB_ON = true;
   function syncPlan() {
     ORDER = state.plan.map((p) => p.id);
-    TYPES = {};
+    TYPES = Object.create(null);
     state.plan.forEach((p) => { TYPES[p.id] = p; });
   }
   const colorOf = (id) => (TYPES[id] && TYPES[id].color) || '#7c8798';
   const labelOf = (id) => (TYPES[id] && TYPES[id].label) || id;
   const PARTS = ['胸', '背', '腿', '臀', '小腿', '肩', '臂', '核心', '有氧'];
+  const PAIN_SITES = ['颈部', '肩部', '肘部', '手腕', '胸部', '上背', '腰骶部', '髋部', '膝部', '踝部']
+    .flatMap((site) => site === '颈部' ? [site] : [site, '左' + site, '右' + site]);
+  const FEEL_LABELS = { easy: '轻松', ok: '刚好', hard: '吃力' };
+  const SITE_LIMIT = 40;
+  const FEEDBACK_NOTE_LIMIT = 300;
   const SEED = [
     // 胸
     ['卧推', '胸'], ['上斜卧推', '胸'], ['哑铃卧推', '胸'], ['上斜哑铃卧推', '胸'],
@@ -1058,7 +1088,79 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
   /* ---- 存档格式版本 ----
      每次改动存档结构就把 SCHEMA +1，并在 MIGRATIONS 里补一步。
      没有 schemaVersion 的旧存档一律视为 1。 */
-  const SCHEMA = 3;
+  const SCHEMA = 4;
+  const isRecord = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+  const own = (obj, key) => Object.prototype.hasOwnProperty.call(obj, key);
+  const validPlanId = (id) => typeof id === 'string' && /^[A-Za-z0-9_-]{1,20}$/.test(id) && !own(Object.prototype, id);
+  const seedAlso = (name) => own(SEED_ALSO, name) ? SEED_ALSO[name] : [];
+  const numberValue = (v) => typeof v === 'number' || (typeof v === 'string' && v.trim()) ? Number(v) : NaN;
+  const timestamp = (v) => Number.isSafeInteger(v) && v >= 0 ? v : 0;
+  // 足够容纳旧从量记录，同时保证容量与 e1RM 的运算保持有限。
+  const MAX_SET_VALUE = 100000;
+  const MAX_NEW_SETS = 1000;
+  const validDayKey = (key) => /^\d{4}-\d{2}-\d{2}$/.test(key) && fromDayNum(dayNum(key)) === key;
+  function setValue(raw, min) {
+    const value = numberValue(raw);
+    return Number.isFinite(value) && value >= min && value <= MAX_SET_VALUE ? value : null;
+  }
+
+  const feedbackScore = (v) => Number.isInteger(v) && v >= 0 && v <= 10 ? v : null;
+
+  function painSite(v) {
+    const site = typeof v === 'string' ? v.trim() : '';
+    return site && site.length <= SITE_LIMIT && !/[\x00-\x1f\x7f]/.test(site) ? site : '';
+  }
+
+  function normalizeFeedback(raw, sessionTime = 0, issues = null) {
+    const out = {};
+    for (const phase of ['pre', 'post']) {
+      const input = raw?.[phase];
+      if (issues && input != null && (!isRecord(input) ||
+        (input.fatigue != null && feedbackScore(input.fatigue) === null) ||
+        (input.note != null && typeof input.note !== 'string') ||
+        (input.painRecorded != null && typeof input.painRecorded !== 'boolean') ||
+        (input.painRecorded === true && !Array.isArray(input.pains)) ||
+        (input.pains != null && !Array.isArray(input.pains)) ||
+        (input.painRecorded !== true && input.pains?.length))) issues.fields += 1;
+      const pains = [];
+      let painRecorded = false;
+      if (input?.painRecorded === true && Array.isArray(input.pains)) {
+        const seen = new Set();
+        for (const p of input.pains) {
+          const site = painSite(p?.site);
+          if (!site || seen.has(site)) { if (issues) issues.fields += 1; continue; }
+          if (issues && p.score != null && feedbackScore(p.score) === null) issues.fields += 1;
+          seen.add(site);
+          pains.push({ site, score: feedbackScore(p.score) });
+        }
+        painRecorded = input.pains.length === 0 || pains.length > 0;
+      }
+      out[phase] = {
+        fatigue: feedbackScore(input?.fatigue),
+        painRecorded,
+        pains,
+        note: typeof input?.note === 'string' ? input.note.slice(0, FEEDBACK_NOTE_LIMIT) : '',
+      };
+    }
+    const muscleFeedback = raw?.post?.muscleFeedback;
+    out.post.muscleFeedback = {};
+    if (issues && muscleFeedback != null && (!isRecord(muscleFeedback) ||
+      Object.entries(muscleFeedback).some(([part, value]) => !PARTS.includes(part) ||
+        (value != null && feedbackScore(value) === null)))) issues.fields += 1;
+    if (muscleFeedback && typeof muscleFeedback === 'object' && !Array.isArray(muscleFeedback)) {
+      for (const part of PARTS) {
+        const score = feedbackScore(muscleFeedback[part]);
+        if (score !== null) out.post.muscleFeedback[part] = score;
+      }
+    }
+    if (Number.isSafeInteger(raw?.updatedAt) && raw.updatedAt >= 0) out.updatedAt = raw.updatedAt;
+    else if (hasFeedback(out)) out.updatedAt = sessionTime;
+    return out;
+  }
+
+  const hasStageFeedback = (stage) => stage.fatigue !== null || stage.painRecorded || stage.note.trim() !== '' ||
+    Object.keys(stage.muscleFeedback || {}).length > 0;
+  const hasFeedback = (feedback) => hasStageFeedback(feedback.pre) || hasStageFeedback(feedback.post);
 
   function eachItem(d, fn) {
     if (!d || typeof d !== 'object' || !d.sessions || typeof d.sessions !== 'object') return;
@@ -1075,7 +1177,7 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
       eachItem(d, (it) => {
         if (!it.unit) it.unit = inferUnit(it.name, it.part);
         if (!Array.isArray(it.also)) {
-          const also = (SEED_ALSO[it.name] || []).filter((p) => p !== it.part).slice(0, 2);
+          const also = seedAlso(it.name).filter((p) => p !== it.part).slice(0, 2);
           if (also.length) it.also = also;
         }
         if (typeof it.assist !== 'boolean') it.assist = isAssistName(it.name);
@@ -1104,11 +1206,17 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
         });
       }
     },
+    // 3 -> 4：独立保存训练前后的反馈。旧记录没有反馈时保持未填写。
+    4: (d) => {
+      for (const s of Object.values(d.sessions || {})) {
+        if (s && typeof s === 'object' && s.feedback == null) s.feedback = normalizeFeedback();
+      }
+    },
   };
 
   function migrate(raw) {
     if (!raw || typeof raw !== 'object') return raw;
-    const from = Number(raw.schemaVersion) || 1;
+    const from = raw.schemaVersion ?? 1;
     for (let v = from + 1; v <= SCHEMA; v++) {
       const step = MIGRATIONS[v];
       if (typeof step !== 'function') continue;
@@ -1118,24 +1226,58 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
     return raw;
   }
 
-  function normalize(d) {
+  function normalizeSets(sets, unit, issues) {
+    if (!Array.isArray(sets)) return [];
+    return sets.flatMap((s) => {
+      const weight = Array.isArray(s) ? setValue(s[0], 0) : null;
+      const amount = Array.isArray(s) ? setValue(s[1], unit === '分' ? 0.1 : 1) : null;
+      if (weight === null || amount === null) { issues.sets += 1; return []; }
+      const n = numberValue(s[2]);
+      const rir = Number.isFinite(n) ? Math.max(0, Math.min(10, Math.floor(n))) : null;
+      return [[weight, unit === '分' ? amount : Math.floor(amount), rir, s[3] === true || s[3] === 1, Boolean(s[4])]];
+    });
+  }
+
+  function validateTraining(d) {
+    if (!isRecord(d) || !isRecord(d.sessions)) throw new Error('训练备份缺少有效的会话列表');
+    if (d.schemaVersion !== undefined && (!Number.isInteger(d.schemaVersion) || d.schemaVersion < 1)) {
+      throw new Error('存档版本无效');
+    }
+    if (d.schemaVersion > SCHEMA) throw new Error('存档来自较新版本，请使用支持该版本的应用');
+    if ((own(d, 'plan') && !Array.isArray(d.plan)) ||
+      ['exercises', 'templates', 'overrides'].some((key) => own(d, key) && !isRecord(d[key]))) {
+      throw new Error('训练配置结构无效');
+    }
+  }
+
+  function trainingIssues() {
+    return { sets: 0, actions: 0, records: 0, fields: 0 };
+  }
+
+  function skipTrainingItems(items, issues) {
+    if (!Array.isArray(items)) return;
+    issues.actions += items.length;
+    for (const item of items) if (Array.isArray(item?.sets)) issues.sets += item.sets.length;
+  }
+
+  function normalize(d, issues = trainingIssues(), importing = false) {
     d = migrate(d);
-    const sessions = {};
-    const exercises = {};
-    const templates = {};
+    const sessions = Object.create(null);
+    const exercises = Object.create(null);
+    const templates = Object.create(null);
 
     const plan = [];
-    const seen = {};
+    const seen = new Set();
     if (d && Array.isArray(d.plan)) {
       d.plan.forEach((p) => {
-        if (!p || typeof p.id !== 'string') return;
+        if (!p || typeof p.id !== 'string') { if (importing) issues.fields += 1; return; }
         const id = p.id.trim().slice(0, 20);
-        if (!/^[A-Za-z0-9_-]{1,20}$/.test(id) || seen[id]) return;
-        seen[id] = 1;
+        if (!validPlanId(id) || seen.has(id)) { if (importing) issues.fields += 1; return; }
+        seen.add(id);
         plan.push({
           id: id,
           label: (typeof p.label === 'string' && p.label.trim() ? p.label.trim() : id).slice(0, 6),
-          color: /^#[0-9a-f]{6}$/i.test(p.color || '') ? p.color : PLAN_COLORS[plan.length % PLAN_COLORS.length],
+          color: typeof p.color === 'string' && /^#[0-9a-f]{6}$/i.test(p.color) ? p.color : PLAN_COLORS[plan.length % PLAN_COLORS.length],
         });
       });
     }
@@ -1144,33 +1286,36 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
     if (d && d.templates && typeof d.templates === 'object') {
       for (const t of Object.keys(d.templates)) {
         const v = d.templates[t];
-        if (!v || !Array.isArray(v.items)) continue;
+        if (!validPlanId(t) || !isRecord(v) || !Array.isArray(v.items)) {
+          issues.records += 1;
+          skipTrainingItems(v?.items, issues);
+          continue;
+        }
         const items = [];
         for (const it of v.items) {
-          if (!it || typeof it.name !== 'string') continue;
-          const sets = (Array.isArray(it.sets) ? it.sets : [])
-            .filter((s) => Array.isArray(s) && s.length >= 2)
-            .map((s) => {
-              const rir = s.length > 2 && s[2] !== null && s[2] !== '' && isFinite(Number(s[2]))
-                ? Math.max(0, Math.min(10, Math.floor(Number(s[2])))) : null;
-              return [Math.max(0, Number(s[0]) || 0), Math.max(1, Math.floor(Number(s[1]) || 1)), rir,
-              s.length > 3 ? Boolean(s[3]) : false, s.length > 4 ? Boolean(s[4]) : false];
-            });
-          if (!sets.length) continue;
+          if (!isRecord(it) || typeof it.name !== 'string' || !it.name.trim()) {
+            skipTrainingItems([it], issues);
+            continue;
+          }
+          const unit = (it.unit === '秒' || it.unit === '分' || it.unit === '次') ? it.unit : inferUnit(it.name, it.part);
+          const sets = normalizeSets(it.sets, unit, issues);
+          if (!sets.length) { issues.actions += 1; continue; }
           const nm = it.name.slice(0, 20);
           const pt = PARTS.indexOf(it.part) !== -1 ? it.part : (SEED_MAP.get(it.name) || '其他');
           items.push({
             name: nm,
             part: pt,
-            also: (Array.isArray(it.also) ? it.also : (SEED_ALSO[nm] || []))
+            also: (Array.isArray(it.also) ? it.also : seedAlso(nm))
               .filter((p) => PARTS.indexOf(p) !== -1 && p !== pt).slice(0, 2),
             assist: typeof it.assist === 'boolean' ? it.assist : isAssistName(nm),
-            unit: (it.unit === '秒' || it.unit === '分' || it.unit === '次') ? it.unit : inferUnit(it.name, it.part),
+            unit: unit,
             note: '',
+            ...(Number.isInteger(it.warm) && it.warm > 0 && it.warm <= 4 ? { warm: it.warm } : {}),
             sets: sets,
           });
         }
-        if (items.length) templates[t] = { items: items, updatedAt: Number(v.updatedAt) || 0 };
+        if (items.length) templates[t] = { items: items, updatedAt: timestamp(v.updatedAt) };
+        else if (v.items.length) issues.records += 1;
       }
     }
     if (d && d.exercises && typeof d.exercises === 'object') {
@@ -1182,51 +1327,73 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
     if (d && d.sessions && typeof d.sessions === 'object') {
       for (const k of Object.keys(d.sessions)) {
         const v = d.sessions[k];
-        if (!/^\d{4}-\d{2}-\d{2}$/.test(k) || !v || !Array.isArray(v.items)) continue;
+        if (!validDayKey(k) || !isRecord(v) || (importing && v.type != null && !validPlanId(v.type))) {
+          issues.records += 1;
+          skipTrainingItems(v?.items, issues);
+          continue;
+        }
+        const invalidItems = own(v, 'items') && !Array.isArray(v.items);
+        if (invalidItems) issues.fields += 1;
+        if (importing && v.type == null && Array.isArray(v.items) && v.items.length) {
+          issues.records += 1;
+          skipTrainingItems(v.items, issues);
+          continue;
+        }
         const items = [];
-        for (const it of v.items) {
-          if (!it || typeof it.name !== 'string') continue;
-          const sets = (Array.isArray(it.sets) ? it.sets : [])
-            .filter((s) => Array.isArray(s) && s.length >= 2)
-            .map((s) => {
-              const rir = s.length > 2 && s[2] !== null && s[2] !== '' && isFinite(Number(s[2]))
-                ? Math.max(0, Math.min(10, Math.floor(Number(s[2])))) : null;
-              return [Math.max(0, Number(s[0]) || 0), Math.max(1, Math.floor(Number(s[1]) || 1)), rir,
-              s.length > 3 ? Boolean(s[3]) : false, s.length > 4 ? Boolean(s[4]) : false];
-            });
-          if (!sets.length) continue;
+        for (const it of Array.isArray(v.items) ? v.items : []) {
+          if (!isRecord(it) || typeof it.name !== 'string' || !it.name.trim()) {
+            skipTrainingItems([it], issues);
+            continue;
+          }
+          const unit = (it.unit === '秒' || it.unit === '分' || it.unit === '次') ? it.unit : inferUnit(it.name, it.part);
+          const sets = normalizeSets(it.sets, unit, issues);
+          if (!sets.length) { issues.actions += 1; continue; }
           const nm = it.name.slice(0, 20);
           const pt = PARTS.indexOf(it.part) !== -1 ? it.part : (SEED_MAP.get(it.name) || '其他');
           items.push({
             name: nm,
             part: pt,
-            also: (Array.isArray(it.also) ? it.also : (SEED_ALSO[nm] || []))
+            also: (Array.isArray(it.also) ? it.also : seedAlso(nm))
               .filter((p) => PARTS.indexOf(p) !== -1 && p !== pt).slice(0, 2),
             assist: typeof it.assist === 'boolean' ? it.assist : isAssistName(nm),
-            unit: (it.unit === '秒' || it.unit === '分' || it.unit === '次') ? it.unit : inferUnit(it.name, it.part),
+            unit: unit,
             note: typeof it.note === 'string' ? it.note.slice(0, 80) : '',
             sets: sets,
           });
         }
-        if (!items.length) continue;
-        const kind = String(v.type || '').trim().slice(0, 20);
-        if (!kind) continue;
+        const updatedAt = timestamp(v.updatedAt);
+        const fieldsBefore = issues.fields;
+        const feedback = normalizeFeedback(v.feedback, updatedAt, importing ? issues : null);
+        const startAt = timestamp(v.startAt);
+        const endAt = timestamp(v.endAt);
+        const invalidMetadata = importing && (['startAt', 'endAt', 'pausedAt', 'pausedMs'].some((key) =>
+          v[key] != null && v[key] !== 0 && !timestamp(v[key])) ||
+          (v.feedback != null && !isRecord(v.feedback)) ||
+          (v.feel != null && (typeof v.feel !== 'string' || !own(FEEL_LABELS, v.feel))));
+        if (invalidMetadata) issues.fields += 1;
+        if (!items.length && !hasFeedback(feedback) && !feedback.updatedAt && !startAt && !endAt) {
+          if (invalidItems || v.items?.length || issues.fields !== fieldsBefore ||
+            (importing && (!Array.isArray(v.items) || !validPlanId(v.type) || v.feel))) issues.records += 1;
+          continue;
+        }
+        const kind = validPlanId(v.type) ? v.type : (plan[0] || DEFAULT_PLAN[0]).id;
         sessions[k] = {
           type: kind,
-          ab: abOn ? (v.ab === 'B' ? 'B' : 'A') : null,
-          startAt: Number(v.startAt) || 0,
-          endAt: Number(v.endAt) || 0,
-          pausedAt: Number(v.pausedAt) || 0,
-          pausedMs: Number(v.pausedMs) || 0,
+          ab: v.ab === 'B' ? 'B' : 'A',
+          startAt,
+          endAt,
+          pausedAt: timestamp(v.pausedAt),
+          pausedMs: timestamp(v.pausedMs),
           feel: (v.feel === 'easy' || v.feel === 'ok' || v.feel === 'hard') ? v.feel : null,
+          feedback,
           est: Boolean(v.est),
           items: items,
-          updatedAt: Number(v.updatedAt) || 0,
+          updatedAt,
         };
       }
     }
     if (!plan.length) DEFAULT_PLAN.forEach((p) => plan.push(Object.assign({}, p)));
-    const ids = {};
+    const ids = Object.create(null);
     plan.forEach((p) => { ids[p.id] = 1; });
     Object.keys(sessions).forEach((k) => {
       const t = sessions[k].type;
@@ -1241,7 +1408,7 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
         plan.push({ id: t, label: t.slice(0, 6), color: PLAN_COLORS[plan.length % PLAN_COLORS.length] });
       }
     });
-    const overrides = {};
+    const overrides = Object.create(null);
     if (d && d.overrides && typeof d.overrides === 'object') {
       Object.keys(d.overrides).forEach((k) => {
         if (PARTS.indexOf(d.overrides[k]) !== -1) overrides[String(k).slice(0, 20)] = d.overrides[k];
@@ -1250,11 +1417,51 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
     return { schemaVersion: SCHEMA, plan: plan, abOn: abOn, overrides: overrides, sessions: sessions, exercises: exercises, templates: templates };
   }
 
+  let trainingRaw = null;
+  let trainingReadError = '';
+  let damagedTraining = null;
+  let skippedSets = 0;
+  let skippedRecords = 0;
+
   function load() {
     try {
-      const raw = localStorage.getItem(TKEY);
-      return normalize(raw ? JSON.parse(raw) : null);
+      trainingRaw = localStorage.getItem(TKEY);
+      const active = trainingRaw !== null;
+      const raw = active ? trainingRaw : localStorage.getItem(LEGACY_TKEY);
+      if (raw === null) return normalize(null);
+      const source = { key: active ? TKEY : LEGACY_TKEY, raw };
+      let parsed;
+      let loaded;
+      const issues = trainingIssues();
+      try {
+        parsed = JSON.parse(raw);
+        validateTraining(parsed);
+        loaded = normalize(parsed, issues);
+      } catch (err) {
+        // 无法读取的同代或旧档可以显式恢复。较新版本保持原有写保护。
+        if (!(Number.isInteger(parsed?.schemaVersion) && parsed.schemaVersion > SCHEMA)) damagedTraining = source;
+        throw err;
+      }
+      skippedSets = issues.sets;
+      skippedRecords = issues.records + issues.actions + issues.fields;
+      if (active && (skippedSets || skippedRecords)) {
+        const quarantine = TKEY + '-quarantine';
+        const previous = localStorage.getItem(quarantine);
+        if (previous === null) localStorage.setItem(quarantine, raw);
+        else if (previous !== raw) {
+          damagedTraining = source;
+          trainingReadError = '存档含新的异常，已保留原始数据并暂停写入。';
+        }
+      }
+      if (!active) {
+        if (localStorage.getItem(TKEY) !== null) return load();
+        const next = JSON.stringify(loaded);
+        localStorage.setItem(TKEY, next);
+        trainingRaw = next;
+      }
+      return loaded;
     } catch (err) {
+      trainingReadError = '训练存档无法安全读取，已保留原始数据并暂停写入。' + err.message;
       return normalize(null);
     }
   }
@@ -1270,13 +1477,45 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
   let addMode = '力';
   let addUnit = '秒';
 
+  function warnTraining(message) {
+    const el = $('#tDataWarn');
+    el.textContent = message;
+    el.hidden = false;
+  }
+
+  if (trainingReadError) warnTraining(trainingReadError);
+  else if (skippedSets || skippedRecords) {
+    warnTraining('有 ' + skippedSets + ' 个无效训练组、' + skippedRecords + ' 条异常记录未完整加载，原始存档已保留。');
+  }
+
+  function checkTrainingWrite() {
+    if (trainingReadError) throw new Error(trainingReadError);
+    checkTrainingRevision();
+  }
+
+  function checkTrainingRevision() {
+    if (localStorage.getItem(TKEY) !== trainingRaw ||
+      (damagedTraining && localStorage.getItem(damagedTraining.key) !== damagedTraining.raw)) {
+      throw new Error('训练存档已在另一个页面更新，请刷新后再操作。');
+    }
+  }
+
+  let trainingSaveFailed = false;
+  let trainingSaveGeneration = 0;
+
   function persist() {
     try {
+      checkTrainingWrite();
       const s = state.sessions[selKey];
       if (s) s.updatedAt = Date.now();
-      localStorage.setItem(TKEY, JSON.stringify(state));
+      const next = JSON.stringify(state);
+      localStorage.setItem(TKEY, next);
+      trainingRaw = next;
+      trainingSaveFailed = false;
+      trainingSaveGeneration += 1;
     } catch (err) {
-      $('#tWarn').hidden = false;
+      trainingSaveFailed = true;
+      warnTraining(err.message || '训练记录无法保存，请检查本机存储。');
     }
   }
 
@@ -1302,37 +1541,43 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
       .map((k) => [k, state.sessions[k]]);
   }
 
-  function lastSameType(type, before) {
-    const rows = realSessions().filter((r) => r[1].type === type && r[0] < before);
+  function actualSessions() {
+    return realSessions().filter(([k, s]) => k <= todayKey && hasCompletedWork(s));
+  }
+
+  function lastSameType(type, before, actual = false) {
+    const rows = (actual ? actualSessions() : realSessions()).filter((r) => r[1].type === type && r[0] < before);
     return rows.length ? rows[rows.length - 1] : null;
   }
 
-  function lastSameAb(type, ab, before) {
-    const rows = realSessions().filter((r) => r[1].type === type && r[1].ab === ab && r[0] < before);
+  function lastSameAb(type, ab, before, actual = false) {
+    const rows = (actual ? actualSessions() : realSessions())
+      .filter((r) => r[1].type === type && (!AB_ON || r[1].ab === ab) && r[0] < before);
     return rows.length ? rows[rows.length - 1] : null;
   }
 
   function suggestFor(key) {
-    const all = realSessions().filter((r) => r[0] < key);
-    if (!all.length) return { type: ORDER[0], ab: AB_ON ? 'A' : null };
+    const all = actualSessions().filter((r) => r[0] < key);
+    if (!all.length) return { type: ORDER[0], ab: 'A' };
     const last = all[all.length - 1][1];
     const type = ORDER[(ORDER.indexOf(last.type) + 1) % ORDER.length];
-    if (!AB_ON) return { type: type, ab: null };
-    const prev = lastSameType(type, key);
+    if (!AB_ON) return { type: type, ab: 'A' };
+    const prev = lastSameType(type, key, true);
     return { type: type, ab: prev && prev[1].ab === 'A' ? 'B' : 'A' };
   }
 
-  function cur() {
-    if (state.sessions[selKey]) return state.sessions[selKey];
+  function newSession() {
     const s = suggestFor(selKey);
-    return { type: s.type, ab: s.ab, startAt: 0, endAt: 0, est: false, items: [] };
+    return { type: s.type, ab: s.ab, startAt: 0, endAt: 0, pausedAt: 0, pausedMs: 0,
+      est: false, feel: null, items: [], feedback: normalizeFeedback() };
+  }
+
+  function cur() {
+    return state.sessions[selKey] || newSession();
   }
 
   function ensure() {
-    if (!state.sessions[selKey]) {
-      const s = suggestFor(selKey);
-      state.sessions[selKey] = { type: s.type, ab: s.ab, startAt: 0, endAt: 0, est: false, items: [] };
-    }
+    if (!state.sessions[selKey]) state.sessions[selKey] = newSession();
     return state.sessions[selKey];
   }
 
@@ -1348,12 +1593,6 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
     $('#tSub').textContent = today.getFullYear() + '年' + (today.getMonth() + 1) + '月' +
       today.getDate() + '日 ' + WD[today.getDay()] + ' · ' +
       state.plan.map((p) => p.label).join('/') + (AB_ON ? ' · AB 轮' : '');
-    const range = weekRange();
-    let n = 0;
-    for (const k of Object.keys(state.sessions)) {
-      if (k >= range[0] && k <= range[1] && state.sessions[k].items.length) n += 1;
-    }
-    $('#tPill').textContent = '本周 ' + n + ' 练';
   }
 
   function renderCal() {
@@ -1366,16 +1605,21 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
     for (let d = 1; d <= dim; d++) {
       const key = keyOf(view.y, view.m, d);
       const s = state.sessions[key];
-      const real = s && s.items.length;
+      const planned = Boolean(s?.items.length);
+      const real = planned && hasCompletedWork(s);
+      const recorded = s && hasFeedback(s.feedback);
       const cls = ['tday'];
       if (real) cls.push('has');
       if (key === selKey) cls.push('sel');
       if (key === todayKey) cls.push('today');
       const dis = dayNum(key) > todayN ? ' disabled' : '';
       const tint = real ? ' style="background:color-mix(in srgb,' + colorOf(s.type) + ' 17%,var(--cell))"' : '';
-      const dot = real ? '<i class="dot" style="background:' + colorOf(s.type) + '"></i>' : '';
+      const dot = real ? '<i class="dot" style="background:' + colorOf(s.type) + '"></i>'
+        : planned ? '<i class="dot feedback-dot" style="border-color:' + colorOf(s.type) + '"></i>'
+        : recorded ? '<i class="dot feedback-dot"></i>' : '';
       html += '<button type="button" class="' + cls.join(' ') + '" data-key="' + key + '"' + dis + tint +
-        ' aria-label="' + key + '">' + d + dot + '</button>';
+        ' aria-label="' + key + (real ? ' 已训练' : planned ? ' 有计划' : '') +
+        (recorded ? ' 有身体反馈' : '') + '">' + d + dot + '</button>';
     }
     $('#tDays').innerHTML = html;
     renderLegend();
@@ -1389,9 +1633,13 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
   }
 
   /* ---- 渲染：当天 ---- */
-  const workSets = (it) => (it && it.sets ? it.sets.filter((x) => !x[4]) : []);
+  const workSets = (it) => (Array.isArray(it?.sets) ? it.sets.filter((x) => !x[4]) : []);
+  const completedWorkSets = (it) => workSets(it).filter((x) => x[3] === true);
+  const pendingWorkSets = (it) => workSets(it).filter((x) => x[3] !== true);
+  const hasCompletedWork = (s) => s.items.some((it) => completedWorkSets(it).length);
+  const newPlanSet = (x) => [x[0], x[1], x[2] ?? null, false, Boolean(x[4])];
   const warmTag = (it) => {
-    const w = (it.sets || []).filter((x) => x[4]).length;
+    const w = (it.sets || []).filter((x) => x[4]).length || it.warm;
     return w ? 'W' + w + ' ' : '';
   };
 
@@ -1407,7 +1655,24 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
 
   const setVol = (it, x) => ((it.assist || (it.unit && it.unit !== '次')) ? 0 : x[0] * x[1]);
 
-  function summaryOf(sets, unit, assist) {
+  function trainingTotals(s) {
+    let doneN = 0, pendingN = 0, warmN = 0, vol = 0;
+    s.items.forEach((it) => {
+      const done = completedWorkSets(it);
+      const pending = pendingWorkSets(it);
+      doneN += done.length;
+      pendingN += pending.length;
+      warmN += it.sets.length - done.length - pending.length;
+      vol += done.reduce((a, x) => a + setVol(it, x), 0);
+    });
+    return { doneN, pendingN, warmN, vol };
+  }
+
+  function workProgressText({ doneN, pendingN }) {
+    return '已完成 ' + doneN + '/' + (doneN + pendingN) + ' 组';
+  }
+
+  function summaryOf(sets, unit, assist, formatWeight = fmtW) {
     if (!sets || !sets.length) return '—';
     const u = unit || '次';
     const pre = assist ? '辅' : '';
@@ -1418,109 +1683,131 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
     }
     const wSame = sets.every((s) => s[0] === sets[0][0]);
     const rSame = sets.every((s) => s[1] === sets[0][1]);
-    if (wSame && rSame) return pre + fmtW(sets[0][0]) + '×' + sets[0][1] + '×' + sets.length;
-    if (wSame) return pre + fmtW(sets[0][0]) + '×' + sets.map((s) => s[1]).join('/');
+    if (wSame && rSame) return pre + formatWeight(sets[0][0]) + '×' + sets[0][1] + '×' + sets.length;
+    if (wSame) return pre + formatWeight(sets[0][0]) + '×' + sets.map((s) => s[1]).join('/');
     const groups = [];
     sets.forEach((s) => {
       const last = groups[groups.length - 1];
       if (last && last.w === s[0] && last.r === s[1]) last.n += 1;
       else groups.push({ w: s[0], r: s[1], n: 1 });
     });
-    return pre + groups.map((g) => fmtW(g.w) + '×' + g.r + (g.n > 1 ? '×' + g.n : '')).join(', ');
+    return pre + groups.map((g) => formatWeight(g.w) + '×' + g.r + (g.n > 1 ? '×' + g.n : '')).join(', ');
   }
 
-  function prevItem(name) {
-    const rows = realSessions().filter((r) => r[0] < selKey);
-    for (let i = rows.length - 1; i >= 0; i--) {
-      const it = rows[i][1].items.filter((x) => x.name === name)[0];
-      const src = it ? workSets(it) : [];
-      if (src.length) {
-        const best = it.assist
-          ? src.reduce((a, b) => (b[0] < a[0] || (b[0] === a[0] && b[1] > a[1]) ? b : a), src[0])
-          : src.reduce((a, b) => (e1(b) > e1(a) ? b : a), src[0]);
-        return { date: rows[i][0], best: best, n: src.length };
-      }
-    }
-    return null;
+  function itemPlanText(it) {
+    return warmTag(it) + summaryOf(workSets(it), it.unit, it.assist);
   }
 
-  function bestE1Before(name, before) {
+  function itemVolumeText(it) {
+    const vol = completedWorkSets(it).reduce((a, x) => a + setVol(it, x), 0);
+    return vol ? ' · 实际容量 ' + fmtVol(vol) : '';
+  }
+
+  /* ---- 动作历史与纪录 ---- */
+  function performanceSets(it) {
+    return completedWorkSets(it).filter(([w, r]) => {
+      if (!Number.isFinite(r) || r <= 0) return false;
+      if (it.unit === '分') return true;
+      if (!Number.isInteger(r)) return false;
+      return it.unit === '秒' || (Number.isFinite(w) && w >= 0);
+    });
+  }
+
+  function performanceHistory(it, before = null) {
+    return realSessions().flatMap(([date, session]) => {
+      if (date > todayKey || (before && date >= before)) return [];
+      const sets = session.items.filter((x) => x.name === it.name && x.unit === it.unit && x.assist === it.assist)
+        .flatMap(performanceSets);
+      return sets.length ? [{ date, sets }] : [];
+    });
+  }
+
+  function bestE1(sets) {
     let best = null;
-    for (const k of Object.keys(state.sessions)) {
-      if (k >= before) continue;
-      for (const it of state.sessions[k].items) {
-        if (it.name !== name) continue;
-        for (const st of it.sets) {
-          const v = e1(st);
-          if (!best || v > best.v) best = { v: v, set: st };
-        }
-      }
+    for (const set of sets) {
+      const v = e1(set);
+      if (Number.isFinite(v) && v > 0 && (!best || v > best.v)) best = { set, v };
     }
     return best;
   }
 
-  function assistPR(it) {
-    const hist = [];
-    for (const k of Object.keys(state.sessions)) {
-      if (k >= selKey) continue;
-      for (const x of state.sessions[k].items) {
-        if (x.name !== it.name) continue;
-        workSets(x).forEach((st) => hist.push(st));
-      }
-    }
-    if (!hist.length) return null;
-    for (const st of workSets(it)) {
-      const dominated = hist.some((h) => h[0] <= st[0] && h[1] >= st[1] && (h[0] < st[0] || h[1] > st[1]));
-      const equal = hist.some((h) => h[0] === st[0] && h[1] === st[1]);
-      if (!dominated && !equal) {
-        const bestHist = hist.reduce((a, b) => (b[0] < a[0] || (b[0] === a[0] && b[1] > a[1]) ? b : a), hist[0]);
-        return { set: st, assist: true, old: bestHist };
-      }
-    }
-    return null;
+  const betterAssist = (a, b) => a[0] < b[0] || (a[0] === b[0] && a[1] > b[1]);
+  const bestAssist = (sets) => sets.reduce((a, b) => betterAssist(b, a) ? b : a);
+
+  function prevItem(it) {
+    const rows = performanceHistory(it, selKey);
+    const last = rows[rows.length - 1];
+    if (!last || it.unit !== '次') return last;
+    const best = it.assist ? bestAssist(last.sets) : bestE1(last.sets)?.set || last.sets[0];
+    return { ...last, best };
+  }
+
+  function previousSetsText(it, last) {
+    const text = summaryOf(last.sets, it.unit, it.assist, it.assist ? String : fmtW);
+    if (it.unit !== '次') return text;
+    const w = last.best[0];
+    if (it.assist) return text + (w > 0 ? '，可试 ' + Math.max(0, w - 2.5) + 'kg（减辅助）' : '');
+    return text + (w > 0 ? '，可试 ' + (w + 2.5) + 'kg' : '，试试多 1 次');
+  }
+
+  function assistPR(sets, hist) {
+    // 较少或相同助力、较多或相同次数的历史组，可以否定突破（含平纪录）。
+    return sets.find((st) => !hist.some((h) => h[0] <= st[0] && h[1] >= st[1])) || null;
   }
 
   function itemPR(it) {
-    const ws = workSets(it);
-    if (!ws.length) return null;
-    if (it.assist) return assistPR(it);
-    const best = bestE1Before(it.name, selKey);
-    if (!best) return null;
-    const top = ws.reduce((a, b) => (e1(b) > e1(a) ? b : a), ws[0]);
-    return e1(top) > best.v + 1e-9 ? { set: top, v: e1(top), old: best.v } : null;
+    if (it.unit !== '次') return null;
+    const sets = performanceSets(it);
+    if (!sets.length) return null;
+    const hist = performanceHistory(it, selKey).flatMap((r) => r.sets);
+    if (!hist.length) return null;
+    if (it.assist) {
+      const set = assistPR(sets, hist);
+      return set ? { set } : null;
+    }
+    const best = bestE1(hist);
+    const top = bestE1(sets);
+    return best && top && top.v > best.v + 1e-9 ? top : null;
+  }
+
+  const prBadge = '<span class="prbadge">🏆 PR</span>';
+
+  function updateItemPR(row, pr) {
+    row.classList.toggle('pr', Boolean(pr));
+    const badge = row.querySelector('.prbadge');
+    if (pr && !badge) row.querySelector('.isets').insertAdjacentHTML('beforebegin', prBadge);
+    if (!pr && badge) badge.remove();
+  }
+
+  function showPRToast(it, set) {
+    const pr = itemPR(it);
+    if (pr?.set !== set) return;
+    const result = it.assist
+      ? '辅助 ' + set[0] + ' kg × ' + set[1]
+      : fmtW(set[0]) + '×' + set[1] + '（e1RM ' + pr.v.toFixed(1) + '）';
+    showToast('🎉 ' + it.name + ' 新纪录 ' + result, set);
   }
 
   function reportCard(s) {
-    const items = s.items || [];
-    const ws = [];
-    let vol = 0, warmN = 0;
-    items.forEach((it) => {
-      const w = workSets(it);
-      w.forEach((x) => ws.push(x));
-      vol += w.reduce((a, x) => a + setVol(it, x), 0);
-      warmN += (it.sets || []).filter((x) => x[4]).length;
-    });
-    const setsN = ws.length;
-    const doneN = ws.filter((x) => x[3]).length;
+    const items = s.items;
+    const totals = trainingTotals(s);
+    const { doneN, vol, warmN } = totals;
+    const trained = items.map((it) => ({ it, sets: completedWorkSets(it) })).filter((r) => r.sets.length);
+    const ws = trained.flatMap((r) => r.sets);
     const rirLow = ws.filter((x) => typeof x[2] === 'number' && x[2] <= 1).length;
     const rirHigh = ws.filter((x) => typeof x[2] === 'number' && x[2] >= 4).length;
-    const parts = [];
-    const secParts = [];
-    items.forEach((it) => {
-      if (parts.indexOf(it.part) === -1) parts.push(it.part);
-      (it.also || []).forEach((p) => {
-        if (parts.indexOf(p) === -1 && secParts.indexOf(p) === -1) secParts.push(p);
-      });
-    });
+    const parts = [...new Set(trained.map(({ it }) => it.part))];
+    const secParts = [...new Set(trained.flatMap(({ it }) => it.also || []))]
+      .filter((p) => !parts.includes(p));
 
-    const prev = lastSameAb(s.type, s.ab, selKey);
+    const prev = lastSameAb(s.type, s.ab, selKey, true);
     const prevS = prev ? prev[1] : null;
-    let prevVol = 0;
+    const prevTotals = prevS ? trainingTotals(prevS) : null;
+    const prevVol = prevTotals ? prevTotals.vol : 0;
     const prevParts = [];
     if (prevS) {
       prevS.items.forEach((it) => {
-        prevVol += workSets(it).reduce((a, x) => a + setVol(it, x), 0);
-        if (prevParts.indexOf(it.part) === -1) prevParts.push(it.part);
+        if (completedWorkSets(it).length && !prevParts.includes(it.part)) prevParts.push(it.part);
       });
     }
     const lost = prevParts.filter((p) => parts.indexOf(p) === -1);
@@ -1530,20 +1817,22 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
     const rows = [];
     rows.push('<div class="rline"><b>' + fmtDur(trainElapsed(s)) + '</b>' +
       (s.est ? '<span class="rmuted">约</span>' : '') +
-      '<span class="rsep">·</span>' + setsN + ' 组' +
-      (setsN ? (doneN === setsN ? '（全完成）' : '（' + doneN + '/' + setsN + '）') : '') +
+      '<span class="rsep">·</span>' + workProgressText(totals) +
       (warmN ? '<span class="rmuted">含 ' + warmN + ' 组热身</span>' : '') + '</div>');
 
-    if (vol > 0) {
+    if (items.length) {
       let d = '';
-      if (prevVol > 0) {
+      if (doneN && prevVol > 0) {
         const pct = Math.round(((vol - prevVol) / prevVol) * 100);
         d = '<span class="rdelta ' + (pct >= 0 ? 'up' : 'down') + '">比上次 ' +
           (pct >= 0 ? '+' : '') + pct + '%</span>';
-      } else if (prevS) {
-        d = '<span class="rmuted">上次没记录到容量</span>';
+      } else if (prevTotals && !prevVol) {
+        d = '<span class="rmuted">上次实际容量为 0</span>';
       }
-      rows.push('<div class="rline"><span class="rkey">容量</span>' + fmtVol(vol) + d + '</div>');
+      if (prevTotals && prevTotals.pendingN) {
+        d += '<span class="rmuted">上次有工作组未勾选</span>';
+      }
+      rows.push('<div class="rline"><span class="rkey">实际容量</span>' + fmtVol(vol) + d + '</div>');
     }
 
     if (rirLow || rirHigh) {
@@ -1553,7 +1842,7 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
         (rirHigh ? rirHigh + ' 组 RIR≥4' : '') + '</div>');
     }
 
-    if (parts.length) {
+    if (parts.length || lost.length) {
       rows.push('<div class="rline"><span class="rkey">部位</span>' + parts.join(' ') +
         (secParts.length ? '<span class="rmuted">+' + secParts.join(' +') + '</span>' : '') +
         (lost.length ? '<span class="rmuted">上次还有 ' + lost.join(' ') + '</span>' : '') + '</div>');
@@ -1561,18 +1850,17 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
 
     if (prs.length) {
       rows.push('<div class="rline"><span class="rkey">纪录</span>🏆 ' +
-        prs.slice(0, 3).join('、') + (prs.length > 3 ? ' 等 ' + prs.length + ' 项' : '') + '</div>');
+        prs.slice(0, 3).map(esc).join('、') + (prs.length > 3 ? ' 等 ' + prs.length + ' 项' : '') + '</div>');
     }
 
     const fv = s.feel || '';
-    const feel = '<div class="feeline">' + ['easy', 'ok', 'hard'].map((v, k) => {
-      const t = ['轻松', '刚好', '吃力'][k];
+    const feel = '<div class="feeline" aria-label="训练感受">' + Object.entries(FEEL_LABELS).map(([v, t]) => {
       return '<button type="button" class="feelbtn' + (fv === v ? ' on' : '') +
         '" data-act="feel" data-v="' + v + '">' + t + '</button>';
     }).join('') + '</div>';
 
     return '<div class="repcard"><div class="rhead"><span>本次训练 · ' +
-      esc(labelOf(s.type) + (s.ab || '')) + '</span>' +
+      esc(labelOf(s.type) + (AB_ON ? (s.ab || '') : '')) + '</span>' +
       (prevS ? '<span class="rmuted">对比 ' + prev[0].slice(5) + '</span>'
         : '<span class="rmuted">这个类型第一次</span>') +
       '</div>' + rows.join('') + feel + '</div>';
@@ -1580,24 +1868,12 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
 
   function itemRow(it, i) {
     const open = expanded === i;
-    const last = prevItem(it.name);
+    const last = open ? prevItem(it) : null;
     const pr = itemPR(it);
     const timed = it.unit === '秒' || it.unit === '分';
     const u = timed ? it.unit : '次';
-    let lastTxt = '第一次做这个动作';
-    if (last) {
-      if (timed) {
-        lastTxt = '上次 ' + last.date.slice(5).replace('-', '/') + '：' + last.best[1] + u + '×' + last.n;
-      } else {
-        lastTxt = '上次 ' + last.date.slice(5).replace('-', '/') + '：' + fmtW(last.best[0]) + '×' +
-          last.best[1] + '×' + last.n;
-        lastTxt += it.assist
-          ? '，可试 ' + Math.max(0, last.best[0] - 2.5) + 'kg（减辅助）'
-          : (last.best[0] > 0 ? '，可试 ' + (last.best[0] + 2.5) + 'kg' : '，试试多 1 次');
-      }
-    }
-    const ivol = timed ? 0 : workSets(it).reduce((a, x) => a + setVol(it, x), 0);
-    if (ivol) lastTxt += '；本次容量 ' + fmtVol(ivol);
+    const lastTxt = last ? '上次 ' + last.date.slice(5).replace('-', '/') + '：' + previousSetsText(it, last)
+      : '暂无同类型的已完成历史';
     let prevWarm = null;
     const setsHtml = it.sets.map((x, si) => {
       const isWarm = !!x[4];
@@ -1629,12 +1905,12 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
         '<span class="ipart">' + esc(it.part) + '</span>' +
         ((it.also && it.also.length) ? '<span class="ialso">+' + it.also.map(esc).join(' +') + '</span>' : '') +
         '<span class="iname">' + esc(it.name) + '</span>' +
-        (pr ? '<span class="prbadge">🏆 PR</span>' : '') +
-        '<span class="isets">' + warmTag(it) + summaryOf(workSets(it), it.unit, it.assist) + '</span>' +
+        (pr ? prBadge : '') +
+        '<span class="isets" title="计划组">' + itemPlanText(it) + '</span>' +
         '<span class="iedit">' + (open ? '收起' : '编辑') + '</span>' +
       '</button>' +
       (open ? '<div class="detail">' +
-        '<p class="last">' + esc(lastTxt) + '</p>' +
+        '<p class="last">' + esc(lastTxt) + '<span class="itemvol">' + itemVolumeText(it) + '</span></p>' +
         '<div class="sets">' + setsHtml + '</div>' +
         '<div class="detailrow">' +
           '<button type="button" class="mini" data-act="addSet" data-i="' + i + '">+ 加一组</button>' +
@@ -1676,7 +1952,234 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
       '<button type="button" class="qchip" data-name="' + esc(n) + '">' + esc(n) + '</button>').join('');
   }
 
+  /* ---- 身体反馈 ---- */
+  function feedbackSelect(field, label, score, attrs = '') {
+    return '<select data-feedback="' + field + '" aria-label="' + esc(label) + '"' + attrs + '>' +
+      '<option value="">未填写</option>' +
+      Array.from({ length: 11 }, (_, n) => '<option value="' + n + '"' +
+        (n === score ? ' selected' : '') + '>' + n + '</option>').join('') + '</select>';
+  }
+
+  function painStatusText(stage) {
+    if (!stage.painRecorded) return '未填写';
+    return stage.pains.length ? '已记录部位' : '明确无疼痛';
+  }
+
+  function painSuggestions(feedback) {
+    const buttons = feedback.pre.pains.map(({ site }, i) =>
+      feedback.post.pains.some((p) => p.site === site) ? '' :
+        '<button type="button" class="mini" data-feedback-act="suggest" data-pain-index="' + i +
+        '">＋ ' + esc(site) + '</button>').join('');
+    return buttons ? '<span class="muted">训练前记录过的部位</span><div class="feedback-actions">' +
+      buttons + '</div>' : '';
+  }
+
+  const PAIN_DRAFT_KEY = 'gym-pain-site-draft-v4';
+  let painDraft = null;
+  try { painDraft = JSON.parse(sessionStorage.getItem(PAIN_DRAFT_KEY)); } catch (err) { /* 草稿不可读 */ }
+  const composingPainSites = new WeakSet();
+
+  function writePainDraft(draft) {
+    painDraft = draft;
+    try {
+      if (draft) sessionStorage.setItem(PAIN_DRAFT_KEY, JSON.stringify(draft));
+      else sessionStorage.removeItem(PAIN_DRAFT_KEY);
+    } catch (err) { /* 当前输入仍保留在页面 */ }
+  }
+
+  function matchesPainDraft(phase, index, site) {
+    return painDraft?.date === selKey && painDraft.phase === phase && painDraft.index === index && painDraft.site === site;
+  }
+
+  function validPainRename(stage, pain, value) {
+    const site = painSite(value);
+    return site && !stage.pains.some((entry) => entry !== pain && entry.site === site) ? site : '';
+  }
+
+  function painInputText(stage, phase, index) {
+    const pain = stage.pains[index];
+    return matchesPainDraft(phase, index, pain.site) && validPainRename(stage, pain, painDraft.value)
+      ? painDraft.value : pain.site;
+  }
+
+  function feedbackPainHtml(feedback, phase) {
+    const stage = feedback[phase];
+    const rows = stage.pains.map(({ site, score }, i) =>
+      '<div class="feedback-pain-row">' +
+        '<input data-feedback="site" data-pain-index="' + i + '" aria-label="疼痛部位 ' + (i + 1) +
+          '" maxlength="' + SITE_LIMIT + '" value="' + esc(painInputText(stage, phase, i)) +
+          '" aria-description="回车或失焦保存，Esc 取消">' +
+        feedbackSelect('pain', site + '疼痛程度', score, ' data-pain-index="' + i + '"') +
+        '<button type="button" class="mini danger" data-feedback-act="remove" data-pain-index="' + i +
+          '" aria-label="删除' + esc(site) + '">删除</button></div>').join('');
+    return '<div class="feedback-pain"><b>局部疼痛 · ' + painStatusText(stage) + '</b>' +
+      '<div class="feedback-actions"><button type="button" class="mini" data-feedback-act="none" aria-pressed="' +
+        (stage.painRecorded && !stage.pains.length) + '">明确无疼痛</button>' +
+      (stage.painRecorded ? '<button type="button" class="mini" data-feedback-act="clear">清除疼痛记录</button>' : '') +
+      '</div>' + rows +
+      '<div class="feedback-pain-add">' +
+        '<select data-feedback="pick" aria-label="选择疼痛部位"><option value="">选择部位</option>' +
+        PAIN_SITES.map((site) => '<option>' + site + '</option>').join('') +
+        '<option value="custom">其他（自定义）</option></select>' +
+        '<input data-custom-site hidden maxlength="' + SITE_LIMIT + '" aria-label="自定义疼痛部位" placeholder="输入部位">' +
+        '<button type="button" class="mini" data-feedback-act="add">添加部位</button></div>' +
+      (phase === 'post' ? '<div class="feedback-suggestions">' + painSuggestions(feedback) + '</div>' : '') + '</div>';
+  }
+
+  function feedbackCard(s, phase, open) {
+    const stage = s.feedback[phase];
+    const title = phase === 'pre' ? '训练前反馈' : '训练后反馈';
+    let muscle = '';
+    if (phase === 'post') {
+      const parts = PARTS.filter((part) => part in stage.muscleFeedback ||
+        s.items.some((it) => it.part === part && completedWorkSets(it).length));
+      muscle = '<b>目标肌群主观刺激感</b>' + (parts.length
+        ? parts.map((part) => '<label>' + part + feedbackSelect('muscle', part + '主观刺激感',
+          stage.muscleFeedback[part], ' data-muscle="' + part + '"') + '</label>').join('')
+        : '<span class="muted">完成工作组后显示对应部位</span>');
+    }
+    return '<details class="feedback-card" data-phase="' + phase + '"' + (open ? ' open' : '') + '>' +
+      '<summary>' + title + '</summary>' +
+      '<div class="feedback-fields"><label>整体疲劳' + feedbackSelect('fatigue', title + '整体疲劳', stage.fatigue) + '</label>' +
+      feedbackPainHtml(s.feedback, phase) + muscle +
+      '<label>身体反馈备注<textarea data-feedback="note" maxlength="' + FEEDBACK_NOTE_LIMIT + '">' +
+      '\n' + esc(stage.note) + '</textarea></label></div></details>';
+  }
+
+  function feedbackSummary(s) {
+    const { pre, post } = s.feedback;
+    if (!hasFeedback(s.feedback) && !s.feel) return '';
+    const scoreText = (v) => v === null ? '未填写' : v + '/10';
+    const delta = (a, b) => a === null || b === null ? '数据不足' : (b > a ? '+' : '') + (b - a);
+    const bySite = (stage, site) => stage.painRecorded && !stage.pains.length ? 0
+      : (stage.pains.find((p) => p.site === site)?.score ?? null);
+    const sites = [...new Set([...pre.pains, ...post.pains].map((p) => p.site))];
+    const painRows = sites.map((site) => {
+      const a = bySite(pre, site);
+      const b = bySite(post, site);
+      return '<tr><th scope="row">' + esc(site) + '</th><td>' + scoreText(a) + '</td><td>' + scoreText(b) +
+        '</td><td>' + delta(a, b) + '</td></tr>';
+    }).join('');
+    const muscles = PARTS.filter((p) => p in post.muscleFeedback)
+      .map((p) => p + ' ' + scoreText(post.muscleFeedback[p])).join(' · ');
+    return '<section class="feedback-summary"><h3>身体反馈总结</h3>' +
+      '<p class="feedback-fatigue">疲劳 · 训练前 ' + scoreText(pre.fatigue) + ' · 训练后 ' +
+        scoreText(post.fatigue) + ' · 变化 ' + delta(pre.fatigue, post.fatigue) + '</p>' +
+      '<p>疼痛 · 训练前 ' + painStatusText(pre) + ' · 训练后 ' + painStatusText(post) + '</p>' +
+      (painRows ? '<table aria-label="疼痛评分变化"><thead><tr><th>部位</th><th>训练前</th><th>训练后</th><th>变化</th>' +
+        '</tr></thead><tbody>' + painRows + '</tbody></table>' : '') +
+      (muscles ? '<p>主观刺激感 · ' + muscles + '</p>' : '') +
+      (s.feel ? '<p>训练感受 · ' + FEEL_LABELS[s.feel] + '</p>' : '') +
+      (pre.note.trim() ? '<p class="feedback-note">训练前备注 · ' + esc(pre.note) + '</p>' : '') +
+      (post.note.trim() ? '<p class="feedback-note">训练后备注 · ' + esc(post.note) + '</p>' : '') +
+      '</section>';
+  }
+
+  function refreshFeedback(s, before) {
+    $('#feedbackSummary').innerHTML = feedbackSummary(s);
+    if (before !== hasFeedback(s.feedback)) renderCal();
+  }
+
+  function refreshPainSuggestions(feedback) {
+    const el = $('#tDay .feedback-suggestions');
+    if (el) el.innerHTML = painSuggestions(feedback);
+  }
+
+  function stampFeedback(s) {
+    const previous = s.feedback.updatedAt || 0;
+    s.feedback.updatedAt = Math.max(Date.now(), Math.min(Number.MAX_SAFE_INTEGER, previous + 1));
+    ensure().feedback = s.feedback;
+  }
+
+  function feedbackPainAction(btn) {
+    const card = btn.closest('.feedback-card');
+    const phase = card.dataset.phase;
+    const s = cur();
+    const stage = s.feedback[phase];
+    const before = hasFeedback(s.feedback);
+    const act = btn.dataset.feedbackAct;
+    const i = Number(btn.dataset.painIndex);
+    if (act === 'add' || act === 'suggest') {
+      const pick = $('[data-feedback="pick"]', card).value;
+      const site = painSite(act === 'suggest' ? s.feedback.pre.pains[i]?.site
+        : (pick === 'custom' ? $('[data-custom-site]', card).value : pick));
+      if (!site) { showToast('请选择或填写疼痛部位'); return; }
+      if (stage.pains.some((p) => p.site === site)) { showToast('已记录这个部位'); return; }
+      stage.pains.push({ site, score: null });
+      stage.painRecorded = true;
+    } else if (act === 'remove') {
+      stage.pains.splice(i, 1);
+      stage.painRecorded = stage.pains.length > 0;
+    } else {
+      stage.pains = [];
+      stage.painRecorded = act === 'none';
+    }
+    stampFeedback(s);
+    persist();
+    $('.feedback-pain', card).outerHTML = feedbackPainHtml(s.feedback, phase);
+    if (phase === 'pre') refreshPainSuggestions(s.feedback);
+    refreshFeedback(s, before);
+  }
+
+  function editPainSite(el, mode) {
+    if (composingPainSites.has(el)) return;
+    const card = el.closest('.feedback-card');
+    const s = cur();
+    const phase = card.dataset.phase;
+    const index = Number(el.dataset.painIndex);
+    const stage = s.feedback[phase];
+    const pain = stage.pains[index];
+    if (!pain) return;
+    if (mode === 'draft') {
+      writePainDraft({ date: selKey, phase, index, site: pain.site, value: el.value });
+      return;
+    }
+    if (matchesPainDraft(phase, index, pain.site)) writePainDraft(null);
+    const site = mode === 'cancel' ? pain.site : validPainRename(stage, pain, el.value);
+    el.value = site || pain.site;
+    if (!site) { showToast('请填写有效且未重复的部位'); return; }
+    if (site === pain.site) return;
+    const before = hasFeedback(s.feedback);
+    pain.site = site;
+    $('[data-feedback="pain"]', el.parentElement).setAttribute('aria-label', site + '疼痛程度');
+    $('[data-feedback-act="remove"]', el.parentElement).setAttribute('aria-label', '删除' + site);
+    stampFeedback(s);
+    persist();
+    refreshPainSuggestions(s.feedback);
+    refreshFeedback(s, before);
+  }
+
+  function feedbackChange(el) {
+    const field = el.dataset.feedback;
+    if (field === 'site') { editPainSite(el, 'commit'); return; }
+    const card = el.closest('.feedback-card');
+    if (field === 'pick') {
+      const input = $('[data-custom-site]', card);
+      input.hidden = el.value !== 'custom';
+      if (!input.hidden) input.focus();
+      return;
+    }
+    const s = cur();
+    const before = hasFeedback(s.feedback);
+    const stage = s.feedback[card.dataset.phase];
+    const score = feedbackScore(el.value === '' ? null : Number(el.value));
+    const pain = stage.pains[Number(el.dataset.painIndex)];
+    if (field === 'fatigue') stage.fatigue = score;
+    if (field === 'pain' && pain) pain.score = score;
+    if (field === 'muscle' && PARTS.includes(el.dataset.muscle)) {
+      if (score === null) delete stage.muscleFeedback[el.dataset.muscle];
+      else stage.muscleFeedback[el.dataset.muscle] = score;
+    }
+    stampFeedback(s);
+    persist();
+    refreshFeedback(s, before);
+  }
+
   function renderDay() {
+    const panel = $('#tDay');
+    const openFeedback = panel.dataset.date === selKey
+      ? [...panel.querySelectorAll('.feedback-card[open]')].map((card) => card.dataset.phase) : [];
+    panel.dataset.date = selKey;
     const parts = selKey.split('-').map(Number);
     const dt = new Date(parts[0], parts[1] - 1, parts[2]);
     const title = parts[1] + '月' + parts[2] + '日 ' + WD[dt.getDay()];
@@ -1689,10 +2192,11 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
 
     const s = cur();
     const isDraft = !state.sessions[selKey];
-    const last = lastSameAb(s.type, s.ab, selKey) || lastSameType(s.type, selKey);
+    const planSource = lastSameAb(s.type, s.ab, selKey) || lastSameType(s.type, selKey);
+    const last = lastSameAb(s.type, s.ab, selKey, true) || lastSameType(s.type, selKey, true);
     const gap = last ? dayNum(selKey) - dayNum(last[0]) : null;
     const metaText = gap !== null
-      ? '上次' + labelOf(last[1].type) + (AB_ON ? (last[1].ab || '') : '') + '：' + gap + ' 天前'
+      ? '上次' + esc(labelOf(last[1].type) + (AB_ON ? (last[1].ab || '') : '')) + '：' + gap + ' 天前'
       : (isDraft ? '选好训练日，在下面加第一个动作' : '这个类型还没有历史记录');
 
     const chips = ORDER.map((t) =>
@@ -1703,21 +2207,20 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
 
     const itemsHtml = s.items.map((it, i) => itemRow(it, i)).join('');
 
-    let vol = 0, setsN = 0, warmN = 0;
-    s.items.forEach((it) => { warmN += (it.sets || []).filter((x) => x[4]).length; });
-    s.items.forEach((it) => workSets(it).forEach((x) => { setsN += 1; vol += setVol(it, x); }));
     const pc = {};
-    s.items.forEach((it) => { pc[it.part] = (pc[it.part] || 0) + workSets(it).length; });
+    s.items.forEach((it) => { pc[it.part] = (pc[it.part] || 0) + completedWorkSets(it).length; });
     const partList = PARTS.filter((p) => pc[p]).map((p) =>
       '<div class="rrow"><span>' + p + '</span><b>' + pc[p] + ' 组</b></div>').join('');
 
     const footBtns = [];
     footBtns.push('<button type="button" class="mini" id="tplOpen">模板</button>');
-    if (last) {
+    if (planSource) {
       footBtns.push('<button type="button" class="mini" id="copyLast">复制上次 ' +
-        labelOf(last[1].type) + (last[1].ab || '') + '</button>');
+        esc(labelOf(planSource[1].type) + (AB_ON ? (planSource[1].ab || '') : '')) + '</button>');
     }
-    if (!isDraft) footBtns.push('<button type="button" class="mini danger" id="clearDay">清空这天</button>');
+    if (!isDraft && (s.items.length || s.startAt || s.endAt || !hasFeedback(s.feedback))) {
+      footBtns.push('<button type="button" class="mini danger" id="clearDay">清空训练</button>');
+    }
 
     const sess = state.sessions[selKey];
     let tb;
@@ -1763,7 +2266,9 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
         '</div>' +
       '</div>' +
       tb +
+      feedbackCard(s, 'pre', openFeedback.includes('pre')) +
       feelHtml +
+      (s.endAt || hasStageFeedback(s.feedback.post) ? feedbackCard(s, 'post', openFeedback.includes('post')) : '') +
       '<div class="items">' +
         (itemsHtml || '<p class="emptyday">还没有动作。点「＋ 添加动作」开始，或者复制上次同类型。</p>') +
       '</div>' +
@@ -1792,31 +2297,34 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
       '</div>' +
       '</div>' +
       '<div class="daysum">' + daySumText(s) + '</div>' +
-      (s.items.length ? '<div class="bodybox"><h4>这次练到</h4>' + bodySvg(sessionFill(s)) +
+      (partList ? '<div class="bodybox"><h4>这次练到</h4>' + bodySvg(sessionFill(s)) +
         '<div class="rgrid">' + partList + '</div></div>' : '') +
+      '<div id="feedbackSummary">' + feedbackSummary(s) + '</div>' +
       (footBtns.length ? '<div class="dayfoot">' + footBtns.join('') + '</div>' : '');
   }
 
   /* ---- 渲染：本周部位 ---- */
   function renderWeek() {
-    const range = weekRange();
+    const [start, end] = weekRange();
     const sets = {};
     const vols = {};
     let totalSets = 0, totalVol = 0, days = 0;
     for (const k of Object.keys(state.sessions)) {
-      if (k < range[0] || k > range[1]) continue;
+      if (k < start || k > end || k > todayKey) continue;
       const s = state.sessions[k];
-      if (!s.items.length) continue;
-      days += 1;
+      let daySets = 0;
       s.items.forEach((it) => {
-        let v = 0;
-        workSets(it).forEach((x) => { v += setVol(it, x); });
-        sets[it.part] = (sets[it.part] || 0) + workSets(it).length;
+        const done = completedWorkSets(it);
+        const v = done.reduce((a, x) => a + setVol(it, x), 0);
+        sets[it.part] = (sets[it.part] || 0) + done.length;
         vols[it.part] = (vols[it.part] || 0) + v;
-        totalSets += workSets(it).length;
+        daySets += done.length;
         totalVol += v;
       });
+      totalSets += daySets;
+      if (daySets) days += 1;
     }
+    $('#tPill').textContent = '本周 ' + days + ' 练';
     const maxVol = Math.max(1, ...PARTS.map((p) => vols[p] || 0));
     const maxSets = Math.max(1, ...PARTS.map((p) => sets[p] || 0));
     const useVol = totalVol > 0;
@@ -1829,8 +2337,8 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
         '<b>' + n + ' 组 · ' + fmtVol(v) + '</b></div>';
     }).join('');
     const head = totalSets
-      ? '<p class="weektotal">本周 ' + days + ' 练 · ' + totalSets + ' 组 · 容量 ' + fmtVol(totalVol) + '</p>'
-      : '<p class="weekhint">本周还没有训练记录</p>';
+      ? '<p class="weektotal">本周 ' + days + ' 练 · 已完成 ' + totalSets + ' 组 · 实际容量 ' + fmtVol(totalVol) + '</p>'
+      : '<p class="weekhint">本周还没有已完成的工作组</p>';
     $('#tWeek').innerHTML = head + rows;
   }
 
@@ -1839,7 +2347,8 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
     let best = null;
     for (const k of Object.keys(state.sessions)) {
       if (k > todayKey) continue;
-      if (state.sessions[k].items.some((it) => it.part === part || (it.also || []).indexOf(part) !== -1)
+      if (state.sessions[k].items.some((it) => (it.part === part || (it.also || []).includes(part))
+        && completedWorkSets(it).length)
         && (!best || k > best)) best = k;
     }
     return best;
@@ -1856,7 +2365,7 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
         const isMain = it.part === part;
         const isSec = (it.also || []).indexOf(part) !== -1;
         if (!isMain && !isSec) return;
-        const ws = workSets(it);
+        const ws = completedWorkSets(it);
         const vol = ws.reduce((a, x) => a + setVol(it, x), 0);
         if (isMain) { mSets += ws.length; mVol += vol; }
         if (isSec) { sSets += ws.length; sVol += vol; }
@@ -1880,8 +2389,9 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
     const counts = {};
     const sec = {};
     s.items.forEach((it) => {
-      counts[it.part] = (counts[it.part] || 0) + workSets(it).length;
-      (it.also || []).forEach((p) => { sec[p] = (sec[p] || 0) + workSets(it).length; });
+      const n = completedWorkSets(it).length;
+      counts[it.part] = (counts[it.part] || 0) + n;
+      (it.also || []).forEach((p) => { sec[p] = (sec[p] || 0) + n; });
     });
     return (part) => {
       let n = counts[part] || 0;
@@ -1930,7 +2440,7 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
       if (!r || r.pct === null) return { fill: 'var(--muscle)', op: 1 };
       return { fill: recoveryColor(r.pct), op: 0.92 };
     };
-    const rows = realSessions().filter((r) => r[0] <= todayKey);
+    const rows = actualSessions();
     const lastRow = rows.length ? rows[rows.length - 1] : null;
     let lastTxt = '还没有训练记录';
     if (lastRow) {
@@ -1960,7 +2470,7 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
   }
 
   /* ---- 动作趋势 ---- */
-  function spark(rows) {
+  function spark(rows, label) {
     if (rows.length < 2) return '<p class="muted">至少两次记录才会出现曲线</p>';
     const W = 280, H = 90, P = 12;
     const vs = rows.map((r) => r.v);
@@ -1974,7 +2484,7 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
     const poly = pts.map((p) => p[0].toFixed(1) + ',' + p[1].toFixed(1)).join(' ');
     const dots = pts.map((p) =>
       '<circle cx="' + p[0].toFixed(1) + '" cy="' + p[1].toFixed(1) + '" r="3" fill="#3b6fe0"/>').join('');
-    return '<svg class="spark" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="1RM 趋势">' +
+    return '<svg class="spark" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="' + label + '">' +
       '<polyline points="' + poly + '" fill="none" stroke="#3b6fe0" stroke-width="2" stroke-linejoin="round"/>' +
       dots + '</svg>';
   }
@@ -1982,42 +2492,36 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
   function openChart(i) {
     const it = cur().items[i];
     if (!it) return;
-    const assist = it.assist || isAssistName(it.name);
-    const hist = [];
-    for (const k of Object.keys(state.sessions)) {
-      const s = state.sessions[k];
-      const x = s.items.filter((y) => y.name === it.name)[0];
-      const wxs = x ? workSets(x) : [];
-      if (!wxs.length) continue;
-      let best, v;
-      if (assist) {
-        best = wxs.reduce((a, b) => (b[0] < a[0] || (b[0] === a[0] && b[1] > a[1]) ? b : a), wxs[0]);
-        v = best[0];
-      } else {
-        best = wxs.reduce((a, b) => (e1(b) > e1(a) ? b : a), wxs[0]);
-        v = e1(best);
-      }
-      hist.push({ k: k, best: best, v: v });
-    }
-    hist.sort((a, b) => (a.k < b.k ? -1 : 1));
+    const { assist, unit } = it;
+    const history = performanceHistory(it);
     $('#mTitle').textContent = it.name;
-    if (assist) {
-      const low = hist.reduce((m, r) => (r.v < m.v ? r : m), hist[0]);
-      $('#mPr').textContent = hist.length + ' 次记录 · 最低辅助 ' + fmtW(low.v) + ' kg（' + low.k + '）· 越低越好';
-      $('#mChart').innerHTML = spark(hist.slice(-10));
-      $('#mList').innerHTML = hist.slice(-8).reverse().map((r) =>
-        '<div class="hist"><span>' + r.k.slice(5) + '</span><b>辅' + fmtW(r.best[0]) + '×' + r.best[1] +
-        '</b><span>' + fmtW(r.v) + ' kg 辅助</span></div>').join('');
-      $('#tModal').hidden = false;
+    $('#tModal').hidden = false;
+    // 计时和无外部负重的次数记录仍可查看实际组，但没有 e1RM 曲线。
+    const scored = unit === '次' ? history.flatMap(({ date, sets }) => {
+      if (assist) {
+        const set = bestAssist(sets);
+        return [{ date, set, v: set[0] }];
+      }
+      const best = bestE1(sets);
+      return best ? [{ date, ...best }] : [];
+    }) : [];
+    if (!scored.length) {
+      $('#mPr').textContent = history.length ? history.length + ' 次已完成记录' : '暂无同类型的已完成历史';
+      $('#mChart').textContent = history.length && unit === '次' ? '暂无有效的负重 1RM 成绩' : '';
+      $('#mList').innerHTML = history.slice(-8).reverse().map(({ date, sets }) =>
+        '<div class="hist"><span>' + date.slice(5) + '</span><b>' + summaryOf(sets, unit) + '</b></div>').join('');
       return;
     }
-    const pr = hist.reduce((m, r) => (r.v > m.v ? r : m), hist[0]);
-    $('#mPr').textContent = hist.length + ' 次记录 · 估算 1RM 最高 ' + pr.v.toFixed(1) + ' kg（' + pr.k + '）';
-    $('#mChart').innerHTML = spark(hist.slice(-10));
-    $('#mList').innerHTML = hist.slice(-8).reverse().map((r) =>
-      '<div class="hist"><span>' + r.k.slice(5) + '</span><b>' + fmtW(r.best[0]) + '×' + r.best[1] +
-      '</b><span>e1RM ' + r.v.toFixed(1) + '</span></div>').join('');
-    $('#tModal').hidden = false;
+    const best = scored.reduce((a, b) => (assist ? betterAssist(b.set, a.set) : b.v > a.v) ? b : a);
+    const high = assist ? '最低辅助 ' + best.v : '估算 1RM 最高 ' + best.v.toFixed(1);
+    $('#mPr').textContent = scored.length + ' 次记录 · ' + high + ' kg（' + best.date + '）' +
+      (assist ? ' · 越低越好' : '');
+    $('#mChart').innerHTML = spark(scored.slice(-10), assist ? '辅助重量趋势' : '1RM 趋势');
+    $('#mList').innerHTML = scored.slice(-8).reverse().map(({ date, set, v }) => {
+      const result = assist ? '辅' + set[0] + '×' + set[1] : fmtW(set[0]) + '×' + set[1];
+      const metric = assist ? v + ' kg 辅助' : 'e1RM ' + v.toFixed(1);
+      return '<div class="hist"><span>' + date.slice(5) + '</span><b>' + result + '</b><span>' + metric + '</span></div>';
+    }).join('');
   }
 
   /* ---- 操作 ---- */
@@ -2028,11 +2532,11 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
     const target = ensure();
     if (target.items.length && !confirm('这会替换这天的动作，继续？')) return;
     target.type = last[1].type;
-    target.ab = last[1].ab;
+    if (AB_ON) target.ab = last[1].ab;
     target.items = last[1].items.map((it) => {
-      const ws = workSets(it).map((x) => [x[0], x[1], x[2] === undefined ? null : x[2], false]);
-      const wn = it.sets.filter((x) => x[4]).length;
-      const base = ws.length ? ws[0][0] : 0;
+      const ws = workSets(it).map(newPlanSet);
+      const warm = it.sets.filter((x) => x[4]);
+      const generated = ws.length && warm.length <= 4 ? genWarm(ws[0][0], warm.length) : [];
       return {
         name: it.name,
         part: it.part,
@@ -2040,7 +2544,7 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
         assist: !!it.assist,
         unit: it.unit || '次',
         note: '',
-        sets: wn > 0 ? genWarm(base, wn).concat(ws) : ws,
+        sets: (generated.length ? generated : warm.map(newPlanSet)).concat(ws),
       };
     });
     expanded = -1;
@@ -2055,30 +2559,25 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
     if (!name) { nameEl.focus(); return; }
     const timed = addMode === '时';
     const unit = timed ? addUnit : '次';
-    const w = timed ? 0 : Math.max(0, Number($('#exW').value) || 0);
-    const rawR = Number($('#exR').value) || (timed ? (addUnit === '分' ? 1 : 20) : 8);
-    const r = (timed && addUnit === '分') ? Math.max(0.1, Math.round(rawR * 10) / 10) : Math.max(1, Math.floor(rawR));
-    const n = Math.max(1, Math.floor(Number($('#exS').value) || (timed ? 1 : 3)));
+    const w = timed ? 0 : setValue($('#exW').value || 0, 0);
+    const rawR = setValue($('#exR').value || (timed ? (addUnit === '分' ? 1 : 20) : 8), unit === '分' ? 0.1 : 1);
+    const n = numberValue($('#exS').value || (timed ? 1 : 3));
+    if (w === null || rawR === null || !Number.isInteger(n) || n < 1 || n > MAX_NEW_SETS) {
+      showToast('请检查重量、次数或时长及组数范围');
+      return;
+    }
+    const r = unit === '分' ? Math.round(rawR * 10) / 10 : Math.floor(rawR);
     const part = partOf(name) || addPart;
-    const also = (SEED_ALSO[name] || []).filter((p) => p !== part).slice(0, 2);
+    const also = seedAlso(name).filter((p) => p !== part).slice(0, 2);
     const s = ensure();
     const sets = [];
-    for (let i = 0; i < n; i++) sets.push([w, r, null, false]);
+    for (let i = 0; i < n; i++) sets.push([w, r, null, false, false]);
     s.items.push({ name: name, part: part, also: also, assist: isAssistName(name), unit: unit, note: '', sets: sets });
     state.exercises[name] = part;
     addPart = part;
     expanded = s.items.length - 1;
     persist();
     renderAll();
-    const added = s.items[s.items.length - 1];
-    const pr = itemPR(added);
-    if (pr) {
-      showToast(pr.assist
-        ? '🎉 ' + name + ' 辅助降到 ' + fmtW(pr.set[0]) + 'kg×' + pr.set[1] +
-          '（上次 ' + fmtW(pr.old[0]) + 'kg×' + pr.old[1] + '）'
-        : '🎉 ' + name + ' 新纪录 ' + fmtW(pr.set[0]) + '×' + pr.set[1] +
-          '（e1RM ' + pr.v.toFixed(1) + '）');
-    }
     const again = $('#exName');
     if (again) { again.value = ''; again.focus(); }
   }
@@ -2089,20 +2588,17 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
     const rEl = $('#exR');
     const hint = $('#addHint');
     if (!nameEl) return;
-    const name = nameEl.value.trim();
-    const last = name ? prevItem(name) : null;
-    if (wEl) wEl.placeholder = last ? fmtW(last.best[0]) + '×' + last.best[1] : 'kg';
-    if (rEl) rEl.placeholder = last ? String(last.best[1]) : (addMode === '时' ? addUnit : '次');
+    const name = nameEl.value.trim().slice(0, 20);
+    const it = { name, unit: addMode === '时' ? addUnit : '次', assist: isAssistName(name) };
+    const last = name ? prevItem(it) : null;
+    const best = last?.best;
+    if (wEl) wEl.placeholder = best ? (it.assist ? best[0] : fmtW(best[0])) + '×' + best[1] : 'kg';
+    if (rEl) rEl.placeholder = last ? String((best || last.sets[0])[1]) : it.unit;
     if (hint) {
-      if (last && addMode === '时') {
-        hint.textContent = '上次「' + name + '」' + last.best[1] + addUnit + '×' + last.n;
-      } else if (last) {
-        hint.textContent = '上次「' + name + '」' + fmtW(last.best[0]) + '×' + last.best[1] + '×' + last.n +
-          (isAssistName(name)
-            ? '，可试 ' + Math.max(0, last.best[0] - 2.5) + 'kg（减辅助）'
-            : (last.best[0] > 0 ? '，可试 ' + (last.best[0] + 2.5) + 'kg' : '，试试多 1 次'));
+      if (last) {
+        hint.textContent = '上次「' + name + '」' + previousSetsText(it, last);
       } else if (name) {
-        hint.textContent = '「' + name + '」没有历史记录，先定个基准。';
+        hint.textContent = '「' + name + '」暂无同类型的已完成历史。';
       } else {
         hint.textContent = '点动作直接填入，也可以手动输入。';
       }
@@ -2155,6 +2651,7 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
         ? (addUnit === '分' ? '只记时长 · 0.5 分 = 30 秒' : '只记时长（秒）')
         : '重量 × 次数';
     }
+    updateAddHints();
   }
 
   /* ---- 提示音 ---- */
@@ -2303,13 +2800,25 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
 
   /* ---- 提示 ---- */
   let toastTimer = null;
-  function showToast(msg) {
+  let toastSet = null;
+  function showToast(msg, set = null) {
     const el = $('#toast');
+    toastSet = set;
     if (!el) return;
     el.textContent = msg;
     el.classList.add('show');
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => { el.classList.remove('show'); }, 2600);
+    toastTimer = setTimeout(() => {
+      toastSet = null;
+      el.classList.remove('show');
+    }, 2600);
+  }
+
+  function clearPRToast(set) {
+    if (!set || toastSet !== set) return;
+    clearTimeout(toastTimer);
+    toastSet = null;
+    $('#toast').classList.remove('show');
   }
 
   /* ---- 训练模板 ---- */
@@ -2319,7 +2828,7 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
       const items = tpl ? tpl.items : [];
       const names = items.map((it) => esc(it.name)).join(' · ');
       return '<div class="tplrow">' +
-        '<div class="tplhead"><b>' + labelOf(t) + '日</b><span>' + items.length + ' 个动作</span></div>' +
+        '<div class="tplhead"><b>' + esc(labelOf(t)) + '日</b><span>' + items.length + ' 个动作</span></div>' +
         (items.length ? '<p class="tplnames">' + names + '</p>' : '<p class="tplnames">还没有模板</p>') +
         '<div class="tplbtns">' +
           '<button type="button" class="mini" data-tpl-apply="' + t + '"' + (items.length ? '' : ' disabled') + '>套用</button>' +
@@ -2346,17 +2855,18 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
     if (s.items.length && !confirm('这会替换这天的动作，继续？')) return;
     s.type = t;
     s.items = tpl.items.map((it) => {
-      const ws = it.sets.map((x) => [x[0], x[1], x[2] === undefined ? null : x[2], false]);
+      const plan = it.sets.map(newPlanSet);
       const wn = Number(it.warm) || 0;
-      const base = ws.length ? ws[0][0] : 0;
+      const first = workSets(it)[0];
+      const warm = wn > 0 && first && !plan.some((x) => x[4]) ? genWarm(first[0], wn) : [];
       return {
         name: it.name,
         part: it.part,
-        also: (Array.isArray(it.also) ? it.also : (SEED_ALSO[it.name] || [])).filter((p) => p !== it.part).slice(0, 2),
+        also: (Array.isArray(it.also) ? it.also : seedAlso(it.name)).filter((p) => p !== it.part).slice(0, 2),
         assist: typeof it.assist === 'boolean' ? it.assist : isAssistName(it.name),
         unit: it.unit || '次',
         note: '',
-        sets: wn > 0 ? genWarm(base, wn).concat(ws) : ws,
+        sets: warm.concat(plan),
       };
     });
     persist();
@@ -2370,14 +2880,22 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
     if (!s || !s.items.length) { showToast('这天还没有动作'); return; }
     if (state.templates[t] && !confirm('覆盖「' + labelOf(t) + '日」模板？')) return;
     state.templates[t] = {
-      items: s.items.map((it) => ({
-        name: it.name,
-        part: it.part,
-        unit: it.unit || '次',
-        note: '',
-        warm: workSets(it).length < it.sets.length ? it.sets.filter((x) => x[4]).length : 0,
-      sets: workSets(it).map((x) => [x[0], x[1], x[2] === undefined ? null : x[2]]),
-      })),
+      items: s.items.map((it) => {
+        const ws = workSets(it);
+        const warm = it.sets.filter((x) => x[4]);
+        const canGenerateWarm = ws.length && ws[0][0] > 0 && warm.length <= 4;
+        return {
+          name: it.name,
+          part: it.part,
+          also: (it.also || []).slice(),
+          assist: it.assist,
+          unit: it.unit || '次',
+          note: '',
+          warm: canGenerateWarm ? warm.length : 0,
+          sets: (canGenerateWarm ? [] : warm.map(newPlanSet))
+            .concat(ws.map((x) => [x[0], x[1], x[2] ?? null])),
+        };
+      }),
       updatedAt: Date.now(),
     };
     persist();
@@ -2441,7 +2959,7 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
           '<button type="button" class="itemhead" data-ttoggle="1" data-ti="' + i + '">' +
             '<span class="ipart">' + esc(it.part) + '</span>' +
             '<span class="iname">' + esc(it.name) + '</span>' +
-            '<span class="isets">' + summaryOf(it.sets, it.unit) + '</span>' +
+            '<span class="isets">' + itemPlanText(it) + '</span>' +
             '<span class="iedit">' + (open ? '收起' : '编辑') + '</span>' +
           '</button>' +
           (open ? '<div class="detail">' +
@@ -2513,33 +3031,45 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
     if (!it) return;
     const set = it.sets[Number(el.dataset.ts)];
     if (!set) return;
-    const v = Number(el.value);
-    if (!isFinite(v)) return;
-    if (el.dataset.tf === 'w') set[0] = Math.max(0, v);
-    else if (it.unit === '分') set[1] = Math.max(0.1, Math.round(v * 10) / 10);
-    else set[1] = Math.max(1, Math.floor(v));
+    const weight = el.dataset.tf === 'w';
+    const v = setValue(el.value, weight ? 0 : it.unit === '分' ? 0.1 : 1);
+    if (v === null) return;
+    if (weight) set[0] = v;
+    else if (it.unit === '分') set[1] = Math.round(v * 10) / 10;
+    else set[1] = Math.floor(v);
     state.templates[te.kind] = { items: items, updatedAt: Date.now() };
     persist();
     const row = el.closest('.item');
     if (row) {
       const sum = row.querySelector('.isets');
-      if (sum) sum.textContent = warmTag(it) + summaryOf(workSets(it), it.unit, it.assist);
+      if (sum) sum.textContent = itemPlanText(it);
     }
+  });
+
+  $('#tplEditModal').addEventListener('change', (e) => {
+    const el = e.target;
+    if (!el.dataset.tf) return;
+    const set = tplEditItems()?.[Number(el.dataset.ti)]?.sets[Number(el.dataset.ts)];
+    if (set) el.value = set[el.dataset.tf === 'w' ? 0 : 1];
   });
 
   function tplAddItem() {
     const nameEl = $('#teName');
     const name = nameEl.value.trim().slice(0, 20);
     if (!name) { nameEl.focus(); return; }
-    const w = Math.max(0, Number($('#teW').value) || 0);
-    const r = Math.max(1, Math.floor(Number($('#teR').value) || 8));
-    const n = Math.max(1, Math.floor(Number($('#teS').value) || 3));
+    const w = setValue($('#teW').value || 0, 0);
+    const r = setValue($('#teR').value || 8, 1);
+    const n = numberValue($('#teS').value || 3);
+    if (w === null || r === null || !Number.isInteger(n) || n < 1 || n > MAX_NEW_SETS) {
+      showToast('请检查重量、次数及组数范围');
+      return;
+    }
     const part = partOf(name) || te.part;
     if (!state.templates[te.kind]) state.templates[te.kind] = { items: [], updatedAt: Date.now() };
     const items = state.templates[te.kind].items;
     const sets = [];
-    for (let k = 0; k < n; k++) sets.push([w, r, null]);
-    items.push({ name: name, part: part, also: (SEED_ALSO[name] || []).filter((p) => p !== part).slice(0, 2),
+    for (let k = 0; k < n; k++) sets.push([w, Math.floor(r), null]);
+    items.push({ name: name, part: part, also: seedAlso(name).filter((p) => p !== part).slice(0, 2),
       assist: isAssistName(name), unit: inferUnit(name, part), note: '', sets: sets });
     state.exercises[name] = part;
     te.part = part;
@@ -2583,34 +3113,31 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
   });
 
   /* ---- 是否结束训练 ---- */
-  let askedSig = '';
+  const askedSigs = new Map();
+  let endAskKey = null;
 
   function endSig(d) {
     return (d.items || []).map((x) => (x.sets || []).length).join('-');
   }
 
   function openEndAsk(d) {
-    let setsN = 0, vol = 0, warm = 0;
-    (d.items || []).forEach((it) => {
-      const ws = workSets(it);
-      setsN += ws.length;
-      vol += ws.reduce((a, x) => a + setVol(it, x), 0);
-      warm += (it.sets || []).filter((x) => x[4]).length;
-    });
-    $('#endAskDesc').textContent = fmtDur(trainElapsed(d)) + ' · ' + setsN + ' 组' +
-      (warm ? '（含 ' + warm + ' 组热身）' : '') + (vol > 0 ? ' · ' + fmtVol(vol) : '');
+    endAskKey = selKey;
+    const totals = trainingTotals(d);
+    const { warmN, vol } = totals;
+    $('#endAskDesc').textContent = fmtDur(trainElapsed(d)) + ' · ' + workProgressText(totals) +
+      (warmN ? '（含 ' + warmN + ' 组热身）' : '') + ' · 实际容量 ' + fmtVol(vol);
     $('#endAsk').hidden = false;
   }
 
   function closeEndAsk() {
     $('#endAsk').hidden = true;
+    endAskKey = null;
   }
 
   $('#endYes').addEventListener('click', () => {
-    const d = state.sessions[selKey];
+    const d = endAskKey === selKey ? state.sessions[endAskKey] : null;
     closeEndAsk();
-    if (!d) return;
-    if (!d.startAt) d.startAt = Date.now();
+    if (!d?.startAt || d.endAt) return;
     if (d.pausedAt) {
       d.pausedMs = (d.pausedMs || 0) + (Date.now() - d.pausedAt);
       d.pausedAt = 0;
@@ -2773,16 +3300,15 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
 
   /* 当日摘要文案：渲染与打字时共用同一份，避免两处逻辑漂移 */
   function daySumText(s) {
-    let vol = 0, setsN = 0, warmN = 0;
-    (s.items || []).forEach((it) => {
-      warmN += (it.sets || []).filter((x) => x[4]).length;
-      workSets(it).forEach((x) => { setsN += 1; vol += setVol(it, x); });
-    });
     const durTxt = (s.startAt && s.endAt)
       ? ' · ' + (s.est ? '约 ' : '') + fmtDur(trainElapsed(s)) : '';
-    if (!(s.items || []).length) return durTxt ? '今天还没记录动作' + durTxt : '今天还没记录';
-    return s.items.length + ' 个动作 · ' + setsN + ' 组' +
-      (warmN ? '（含 ' + warmN + ' 组热身）' : '') + ' · 容量 ' + fmtVol(vol) + durTxt;
+    if (!s.items.length) return durTxt ? '今天还没记录动作' + durTxt : '今天还没记录';
+    const totals = trainingTotals(s);
+    const { pendingN, warmN, vol } = totals;
+    const hint = pendingN && (selKey < todayKey || s.endAt)
+      ? ' · 部分工作组未勾选。若是旧记录漏记，请在动作编辑中勾选实际完成的组。' : '';
+    return s.items.length + ' 个计划动作 · ' + workProgressText(totals) +
+      (warmN ? '（含 ' + warmN + ' 组热身）' : '') + ' · 实际容量 ' + fmtVol(vol) + durTxt + hint;
   }
 
   function updateDaySum() {
@@ -2805,6 +3331,7 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
   $('#tDays').addEventListener('click', (e) => {
     const b = e.target.closest('.tday');
     if (!b || b.disabled) return;
+    flushPersist();
     selKey = b.dataset.key;
     expanded = -1;
     renderCal();
@@ -2822,6 +3349,7 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
 
     const btn = e.target.closest('button');
     if (!btn) return;
+    if (btn.dataset.feedbackAct) { feedbackPainAction(btn); return; }
 
     const act = btn.dataset.act;
     if (act) {
@@ -2831,21 +3359,29 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
         const day = ensure();
         const it = day.items[i];
         const si = Number(btn.dataset.s);
-        if (!it || !it.sets[si]) return;
-        const on = !it.sets[si][3];
-        it.sets[si][3] = on;
-        if (on && !day.startAt) { day.startAt = Date.now(); day.est = true; }
+        const set = it && it.sets[si];
+        if (!set) return;
+        const on = !set[3];
+        set[3] = on;
+        if (!on) clearPRToast(set);
+        if (on && !day.startAt && !day.endAt) { day.startAt = Date.now(); day.est = true; }
         // 只有刚结束不久的训练才允许被"取消勾"恢复成进行中；历史记录不该被重新打开
-        if (!on && day.endAt && Date.now() - day.endAt < 2 * 3600 * 1000) day.endAt = 0;
+        if (!on && selKey === todayKey && day.endAt && Date.now() - day.endAt < 2 * 3600 * 1000) day.endAt = 0;
         const allDone = day.items.length > 0 && day.items.every((x) => x.sets.every((y) => y[3]));
         persist();
         renderDay();
-        if (on && !allDone) { startRest(REST_SEC); return; }
-        if (on && allDone) {
+        if (!set[4]) {
+          renderCal();
+          renderWeek();
+          renderRecovery();
+          if (on) showPRToast(it, set);
+        }
+        if (on && !day.endAt && !allDone) { startRest(REST_SEC); return; }
+        if (on && !day.endAt && allDone) {
           // 同一批动作只问一次；新增动作/加组后签名变化，才会再问
           const sig = endSig(day);
-          if (sig !== askedSig) {
-            askedSig = sig;
+          if (sig !== askedSigs.get(selKey)) {
+            askedSigs.set(selKey, sig);
             openEndAsk(day);
           }
         }
@@ -2919,17 +3455,27 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
       if (act === 'delSet') {
         const it = ensure().items[i];
         const si = Number(btn.dataset.s);
-        if (it && it.sets.length > 1) { it.sets.splice(si, 1); persist(); renderDay(); }
+        if (it && it.sets.length > 1) {
+          const [removed] = it.sets.splice(si, 1);
+          clearPRToast(removed);
+          persist();
+          renderAll();
+        }
         return;
       }
       if (act === 'delLastSet') {
         const it = ensure().items[i];
-        if (it && it.sets.length > 1) { it.sets.pop(); persist(); renderDay(); }
+        if (it && it.sets.length > 1) {
+          clearPRToast(it.sets.pop());
+          persist();
+          renderAll();
+        }
         return;
       }
       if (act === 'delItem') {
         const s = ensure();
         if (s.items[i] && confirm('删除「' + s.items[i].name + '」？')) {
+          s.items[i].sets.forEach(clearPRToast);
           s.items.splice(i, 1);
           expanded = -1;
           persist();
@@ -3043,7 +3589,7 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
         nameEl.value = btn.dataset.name;
         const guess = inferUnit(nameEl.value, SEED_MAP.get(nameEl.value) || addPart);
         if (guess !== '次') { addMode = '时'; addUnit = guess; syncAddMode(); }
-        updateAddHints();
+        else updateAddHints();
         const target = addMode === '时' ? $('#exR') : $('#exW');
         if (target) target.focus();
       }
@@ -3054,10 +3600,8 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
       const s = ensure();
       s.type = btn.dataset.type;
       if (AB_ON) {
-        const prev = lastSameType(s.type, selKey);
+        const prev = lastSameType(s.type, selKey, true);
         s.ab = prev ? (prev[1].ab === 'A' ? 'B' : 'A') : 'A';
-      } else {
-        s.ab = null;
       }
       persist();
       renderAll();
@@ -3077,8 +3621,15 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
     if (btn.id === 'tplOpen') { openTpl(); return; }
     if (btn.id === 'copyLast') { copyLast(); return; }
     if (btn.id === 'clearDay') {
-      if (!confirm('清空这天的训练记录？')) return;
-      delete state.sessions[selKey];
+      const s = state.sessions[selKey];
+      const keepFeedback = hasFeedback(s.feedback) || s.feedback.updatedAt !== undefined;
+      if (!confirm(hasFeedback(s.feedback) ? '清空这天的训练记录？身体反馈会保留。' : '清空这天的训练记录？')) return;
+      if (keepFeedback) {
+        state.sessions[selKey] = { ...newSession(), type: s.type, ab: s.ab, feedback: s.feedback };
+      } else {
+        delete state.sessions[selKey];
+      }
+      askedSigs.delete(selKey);
       expanded = -1;
       persist();
       renderAll();
@@ -3089,6 +3640,19 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
 
   $('#tDay').addEventListener('input', (e) => {
     const t = e.target;
+    if (t.dataset?.feedback === 'site') {
+      if (!e.isComposing) editPainSite(t, 'draft');
+      return;
+    }
+    if (t.dataset?.feedback === 'note') {
+      const s = ensure();
+      const before = hasFeedback(s.feedback);
+      s.feedback[t.closest('.feedback-card').dataset.phase].note = t.value.slice(0, FEEDBACK_NOTE_LIMIT);
+      stampFeedback(s);
+      persistSoon();
+      refreshFeedback(s, before);
+      return;
+    }
     if (t.id === 'exName') { updateAddHints(); return; }
     const f = t.dataset ? t.dataset.f : '';
     if (!f) return;
@@ -3099,35 +3663,56 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
     if (!it) return;
     if (f === 'note') { it.note = t.value.slice(0, 80); persistSoon(); return; }
     const si = Number(t.dataset.s);
-    if (!it.sets[si]) return;
+    const set = it.sets[si];
+    if (!set) return;
+    const done = set[3] === true && !set[4];
     if (f === 'rir') {
       const raw = t.value.trim();
-      if (raw === '') { it.sets[si][2] = null; persistSoon(); return; }
       const n = Number(raw);
       if (!isFinite(n)) return;
-      it.sets[si][2] = Math.max(0, Math.min(10, Math.floor(n)));
+      set[2] = raw === '' ? null : Math.max(0, Math.min(10, Math.floor(n)));
+      const report = $('#tDay .repcard');
+      if (done && report) report.outerHTML = reportCard(s);
       persistSoon();
       return;
     }
-    let v = Number(t.value);
-    if (!isFinite(v)) return;
-    if (f === 'w') v = Math.max(0, v);
-    else if (it.unit === '分') v = Math.max(0.1, Math.round(v * 10) / 10);
-    else v = Math.max(1, Math.floor(v));
-    it.sets[si][f === 'w' ? 0 : 1] = v;
-    const row = t.closest ? t.closest('.item') : null;
-    if (row) {
-      const sum = row.querySelector('.isets');
-      if (sum) sum.textContent = warmTag(it) + summaryOf(workSets(it), it.unit, it.assist);
+    const amount = setValue(t.value, f === 'w' ? 0 : it.unit === '分' ? 0.1 : 1);
+    if (amount === null) return;
+    const v = f === 'w' ? amount : it.unit === '分' ? Math.round(amount * 10) / 10 : Math.floor(amount);
+    const field = f === 'w' ? 0 : 1;
+    if (set[field] !== v) clearPRToast(set);
+    set[field] = v;
+    const row = t.closest('.item');
+    if (row) row.querySelector('.isets').textContent = itemPlanText(it);
+    if (done) {
+      if (row) updateItemPR(row, itemPR(it));
+      const vol = row && row.querySelector('.itemvol');
+      if (vol) vol.textContent = itemVolumeText(it);
+      const report = $('#tDay .repcard');
+      if (report) report.outerHTML = reportCard(s);
+      updateDaySum();
+      renderWeek();
+      renderRecovery();
     }
-    updateDaySum();
     persistSoon();
   });
 
-  $('#tDay').addEventListener('focusout', flushPersist);
+  $('#tDay').addEventListener('compositionstart', (e) => {
+    if (e.target.dataset?.feedback === 'site') composingPainSites.add(e.target);
+  });
+  $('#tDay').addEventListener('compositionend', (e) => {
+    if (e.target.dataset?.feedback !== 'site') return;
+    composingPainSites.delete(e.target);
+    editPainSite(e.target, 'draft');
+  });
+  $('#tDay').addEventListener('focusout', (e) => {
+    if (e.target.dataset?.feedback === 'site') editPainSite(e.target, 'commit');
+    flushPersist();
+  });
 
   $('#tDay').addEventListener('change', (e) => {
     const t = e.target;
+    if (t.dataset?.feedback && t.dataset.feedback !== 'note') { feedbackChange(t); return; }
     if (t.id === 'exUnit') {
       addUnit = t.value;
       syncAddMode();
@@ -3138,14 +3723,23 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
     if (!s) return;
     const it = s.items[Number(t.dataset.i)];
     if (!it) return;
-    const pr = itemPR(it);
-    if (pr) {
-      showToast('🎉 ' + it.name + ' 新纪录 ' + fmtW(pr.set[0]) + '×' + pr.set[1]);
-      renderDay();
-    }
+    const set = it.sets[Number(t.dataset.s)];
+    if (!set) return;
+    const weight = t.dataset.f === 'w';
+    const valid = setValue(t.value, weight ? 0 : it.unit === '分' ? 0.1 : 1);
+    t.value = set[weight ? 0 : 1];
+    if (valid === null) return;
+    showPRToast(it, set);
   });
 
   $('#tDay').addEventListener('keydown', (e) => {
+    if (e.target.dataset?.feedback === 'site' && (e.key === 'Enter' || e.key === 'Escape')) {
+      if (e.isComposing || composingPainSites.has(e.target)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      editPainSite(e.target, e.key === 'Escape' ? 'cancel' : 'commit');
+      return;
+    }
     if (e.key === 'Enter' && (e.target.id === 'exName' || e.target.id === 'exW' ||
         e.target.id === 'exR' || e.target.id === 'exS')) {
       e.preventDefault();
@@ -3169,6 +3763,7 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
 
   function syncSelection() {
     if (selKey.indexOf(view.y + '-' + pad(view.m)) !== 0) {
+      flushPersist();
       selKey = (view.y === today.getFullYear() && view.m === today.getMonth() + 1)
         ? todayKey : keyOf(view.y, view.m, 1);
       expanded = -1;
@@ -3216,6 +3811,8 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
   });
 
   $('#tExport').addEventListener('click', () => {
+    flushPersist();
+    try { checkTrainingWrite(); } catch (err) { warnTraining(err.message); return; }
     let habits = null;
     try {
       const raw = JSON.parse(localStorage.getItem(HKEY) || 'null');
@@ -3265,52 +3862,66 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
   }
 
   function isChatGptExport(d) {
-    return Boolean(d && !d.training && Array.isArray(d.sessions) && d.sessions.length &&
-      d.sessions[0] && d.sessions[0].date && Array.isArray(d.sessions[0].exercises));
+    return isRecord(d) && !own(d, 'training') && Array.isArray(d.sessions);
   }
 
-  function convertChatGpt(d) {
-    const sessions = {};
-    const exercises = {};
+  function convertChatGpt(d, issues) {
+    function skipExercise(e) {
+      issues.actions += 1;
+      if (Array.isArray(e?.sets)) issues.sets += e.sets.length;
+    }
+    const sessions = Object.create(null);
+    const exercises = Object.create(null);
     for (const s of d.sessions) {
-      if (!s || !s.date || !s.split) continue;
-      const m = /^(Push|Pull|Legs)\s*([AB])?/i.exec(String(s.split));
-      if (!m) continue;
+      const m = typeof s?.split === 'string' ? /^(Push|Pull|Legs)(?:\s*([AB]))?$/i.exec(s.split.trim()) : null;
+      if (!m || typeof s?.date !== 'string' || !validDayKey(s.date) || !Array.isArray(s.exercises)) {
+        issues.records += 1;
+        if (Array.isArray(s?.exercises)) s.exercises.forEach(skipExercise);
+        continue;
+      }
       const type = m[1].toLowerCase();
       const ab = (m[2] || 'A').toUpperCase();
+      if (sessions[s.date] && (sessions[s.date].type !== type || sessions[s.date].ab !== ab)) {
+        issues.records += 1;
+        s.exercises.forEach(skipExercise);
+        continue;
+      }
       const items = [];
-      for (const e of s.exercises || []) {
-        const name = String(e.exercise || '').trim().slice(0, 20);
-        if (!name) continue;
+      for (const e of s.exercises) {
+        const name = typeof e?.exercise === 'string' ? e.exercise.trim().slice(0, 20) : '';
+        if (!name || !Array.isArray(e.sets) || !e.sets.length) { skipExercise(e); continue; }
         const wl = e.working_load || {};
         const unit = wl.unit || 'kg';
-        const notes = [];
-        let w = 0;
-        if (typeof wl.value === 'number') {
-          if (wl.type === 'assistance') notes.push('辅助 ' + wl.value + 'kg');
-          else w = unit === 'lb' ? Math.round(wl.value * 0.4536 * 2) / 2 : wl.value;
+        if ((e.working_load != null && !isRecord(e.working_load)) || (unit !== 'kg' && unit !== 'lb') ||
+          (e.per_set_load != null && !Array.isArray(e.per_set_load))) {
+          skipExercise(e);
+          continue;
         }
-        if (e.notes) notes.push(String(e.notes));
+        const notes = [];
+        const assist = wl.type === 'assistance' || isAssistName(name);
+        const toKg = (v) => unit === 'lb' ? Math.round(v * 0.4536 * 2) / 2 : v;
+        let w = 0;
+        if (wl.value != null) {
+          w = toKg(numberValue(wl.value));
+          if (assist && setValue(w, 0) !== null) notes.push('辅助 ' + w + 'kg');
+        }
+        if (typeof e.notes === 'string') notes.push(e.notes);
         const sets = [];
-        (e.sets || []).forEach((st, idx) => {
-          const reps = Number(st && st.reps);
-          if (!reps || reps < 1) return;
-          let load = w;
-          if (Array.isArray(e.per_set_load) && typeof e.per_set_load[idx] === 'number') {
-            load = unit === 'lb' ? Math.round(e.per_set_load[idx] * 0.4536 * 2) / 2 : e.per_set_load[idx];
-          }
+        e.sets.forEach((st, idx) => {
+          const reps = numberValue(st?.reps);
+          const load = e.per_set_load?.[idx] == null ? w : toKg(numberValue(e.per_set_load[idx]));
           const rawRir = st ? st.rir : null;
           const numRir = typeof rawRir === 'number' ? rawRir
             : (typeof rawRir === 'string' && /^\d+(\.\d+)?$/.test(rawRir) ? Number(rawRir) : NaN);
           const rir = isFinite(numRir) ? Math.max(0, Math.min(10, Math.floor(numRir))) : null;
-          sets.push([Math.max(0, load), Math.max(1, Math.floor(reps)), rir]);
+          sets.push([load, reps, rir, false, false]);
         });
         if (!sets.length) continue;
         const part = guessPart(name, type);
-        items.push({ name: name, part: part, note: notes.join('；').slice(0, 80), sets: sets });
+        items.push({ name, part, assist, note: notes.join('；').slice(0, 80), sets });
         exercises[name] = part;
       }
-      if (!items.length) continue;
+      if (!items.length) { issues.records += 1; continue; }
       if (sessions[s.date]) sessions[s.date].items = sessions[s.date].items.concat(items);
       else sessions[s.date] = { type: type, ab: ab, items: items, updatedAt: 0 };
     }
@@ -3366,81 +3977,307 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
     return Array.from(map.values());
   }
 
-  function mergeTraining(local, incoming) {
-    const out = { sessions: {}, exercises: {} };
-    out.plan = (local && local.plan) || [];
-    out.abOn = local ? (local.abOn !== false) : true;
-    const ls = (local && local.sessions) || {};
-    const is = (incoming && incoming.sessions) || {};
-    for (const k of Object.keys(ls)) out.sessions[k] = ls[k];
+  function appendTraining(local, d) {
+    // 预览和写入都从同一份已保存原始存档取得已有会话及模板。
+    const saved = d.previewRevision === null ? null : JSON.parse(d.previewRevision);
+    const sessions = { ...saved?.sessions };
+    const templates = { ...saved?.templates };
+    const incomingDays = Object.keys(d.training.sessions);
+    const days = incomingDays.filter((key) => !own(sessions, key));
+    const templateIds = Object.keys(d.training.templates).filter((id) => !own(templates, id));
+    const addedDays = days.length;
+    const retainedDays = incomingDays.length - addedDays;
+    const addedTemplates = templateIds.length;
+    if (!addedDays && !addedTemplates) return { training: null, addedDays, retainedDays, addedTemplates };
+
+    const plan = [...(saved?.plan || [])];
+    const localIds = new Set(plan.map((p) => p?.id));
+    for (const p of local.plan) {
+      if (!localIds.has(p.id)) { plan.push(p); localIds.add(p.id); }
+    }
+    const neededIds = new Set(templateIds);
+    for (const key of days) {
+      const incoming = d.training.sessions[key];
+      const type = d.sessionDayIds.get(key);
+      if (validPlanId(type)) {
+        sessions[key] = incoming;
+        neededIds.add(type);
+      } else {
+        sessions[key] = { ...incoming, type: local.plan[0].id };
+      }
+    }
+    for (const id of templateIds) templates[id] = d.training.templates[id];
+    const newPlan = d.training.plan.filter((p) => neededIds.has(p.id) && !localIds.has(p.id));
+    const training = { ...local, ...saved, schemaVersion: SCHEMA, sessions, templates, plan: plan.concat(newPlan) };
+    return { training, addedDays, retainedDays, addedTemplates };
+  }
+
+  function mergeTraining(local, d) {
+    if (d.partial) return appendTraining(local, d).training;
+    const { training: incoming, importedDayIds } = d;
+    const out = { schemaVersion: SCHEMA, sessions: { ...local.sessions } };
+    const localIds = new Set(local.plan.map((p) => p.id));
+    out.plan = local.plan.concat(incoming.plan.filter((p) => importedDayIds.has(p.id) && !localIds.has(p.id)));
+    const mergedIds = new Set(out.plan.map((p) => p.id));
+    out.abOn = local.abOn;
+    const is = incoming.sessions;
+    const trainingRank = (s) => s.items.length ? 2 : (s.startAt || s.endAt ? 1 : 0);
     for (const k of Object.keys(is)) {
       const a = out.sessions[k];
-      const b = is[k];
+      const b = mergedIds.has(is[k].type) ? is[k] : { ...is[k], type: a?.type || out.plan[0].id };
       if (!a) { out.sessions[k] = b; continue; }
-      out.sessions[k] = (Number(b.updatedAt) || 0) >= (Number(a.updatedAt) || 0) ? b : a;
+      const newer = b.updatedAt >= a.updatedAt ? b : a;
+      const training = trainingRank(a) === trainingRank(b) ? newer : (trainingRank(a) > trainingRank(b) ? a : b);
+      // 明确清除也有版本。缺反馈的旧备份不参与反馈冲突。
+      const incomingVersion = b.feedback.updatedAt;
+      const localVersion = a.feedback.updatedAt;
+      const feedback = incomingVersion !== undefined && (localVersion === undefined || incomingVersion > localVersion)
+        ? b.feedback : a.feedback;
+      out.sessions[k] = { ...training, feedback };
     }
-    out.exercises = Object.assign({}, (incoming && incoming.exercises) || {}, (local && local.exercises) || {});
-    out.templates = {};
-    const lt = (local && local.templates) || {};
-    const it = (incoming && incoming.templates) || {};
-    for (const t of ORDER) {
+    out.exercises = { ...incoming.exercises, ...local.exercises };
+    out.overrides = { ...incoming.overrides, ...local.overrides };
+    out.templates = Object.create(null);
+    const lt = local.templates;
+    const it = incoming.templates;
+    for (const t of new Set([...Object.keys(lt), ...Object.keys(it)])) {
       const a = lt[t];
       const b = it[t];
       out.templates[t] = !a ? b : (!b ? a : ((Number(b.updatedAt) || 0) >= (Number(a.updatedAt) || 0) ? b : a));
     }
-    return normalize(out);
+    return out;
   }
 
-  function applyImport(d, merge) {
-    if (d.habits) {
-      const list = merge ? mergeHabits(readHabits(), d.habits) : d.habits;
-      localStorage.setItem(HKEY, JSON.stringify({ habits: list }));
+  function prepareImport(d) {
+    const issues = trainingIssues();
+    const converted = isChatGptExport(d);
+    const originalExternalCount = converted ? d.sessions.length : 0;
+    if (converted) d = { training: convertChatGpt(d, issues) };
+    if (!isRecord(d) || (!own(d, 'training') && !own(d, 'habits'))) throw new Error('不是这个应用支持的备份');
+    const out = { issues, converted };
+    if (d.training !== undefined && d.training !== null) {
+      validateTraining(d.training);
+      const sessions = Object.entries(d.training.sessions);
+      out.sourceRecords = converted ? originalExternalCount : sessions.length;
+      const rawSessionTypes = new Map(sessions.map(([key, session]) => [key, session?.type]));
+      out.sessionDayIds = rawSessionTypes;
+      const importedDayIds = new Set((d.training.plan || []).map((p) =>
+        typeof p?.id === 'string' ? p.id.trim().slice(0, 20) : '').filter(validPlanId));
+      out.training = normalize(d.training, issues, true);
+      for (const key of Object.keys(out.training.sessions)) {
+        const type = rawSessionTypes.get(key);
+        if (validPlanId(type)) importedDayIds.add(type);
+      }
+      const templateIds = Object.keys(out.training.templates);
+      templateIds.forEach((id) => importedDayIds.add(id));
+      out.importedDayIds = importedDayIds;
+      out.partial = Object.values(issues).some(Boolean);
+      if (!Object.keys(out.training.sessions).length &&
+        ((out.sourceRecords && issues.records) ||
+          (out.partial && !templateIds.length && !importedDayIds.size))) {
+        throw new Error('备份含异常训练数据，没有可恢复的记录');
+      }
     }
-    if (d.training) {
-      const inc = normalize(d.training);
-      const out = merge ? mergeTraining(state, inc) : inc;
-      localStorage.setItem(TKEY, JSON.stringify(out));
+    if (d.habits !== undefined && d.habits !== null) {
+      if (!Array.isArray(d.habits) || d.habits.some((h) => !isRecord(h) || typeof h.name !== 'string' ||
+        (h.days != null && !isRecord(h.days)) || (h.color != null && typeof h.color !== 'string'))) {
+        throw new Error('习惯备份结构无效');
+      }
+      out.habits = d.habits;
     }
-    location.reload();
+    if (!out.training && !out.habits) throw new Error('备份没有可导入的数据');
+    return out;
   }
 
+  function recoveryArchive(raw) {
+    const root = TKEY + '-quarantine';
+    for (let i = 0; ; i++) {
+      const key = i === 0 ? root : root + '-' + i;
+      const value = localStorage.getItem(key);
+      if (value === raw) return { key, write: false };
+      if (value === null) return { key, write: true };
+    }
+  }
+
+  function affectedTrainingText() {
+    if (trainingReadError) return '本机存档无法读取，训练和身体反馈记录数量未知。';
+    const days = Object.values(state.sessions);
+    const trainingCount = days.filter((s) => s.items.length || s.startAt || s.endAt).length;
+    const feedbackCount = days.filter((s) => hasFeedback(s.feedback)).length;
+    return '本机 ' + trainingCount + ' 天训练记录和 ' + feedbackCount + ' 天身体反馈将被替换。';
+  }
+
+  function takeImport(merge) {
+    if (!pending) return;
+    const d = pending;
+    if (merge ? !d.canMerge : !d.canReplace) return;
+    pending = null;
+    $('#impModal').hidden = true;
+    applyImport(d, merge);
+  }
+
+  function checkPartialImport(d, unsavedAtSelection = false) {
+    if (persistTimer || trainingSaveFailed || unsavedAtSelection) {
+      showToast(trainingSaveFailed ? '训练编辑保存失败，请先成功保存，再重新选择备份文件。'
+        : '请先完成编辑保存，再重新选择备份文件。');
+      return false;
+    }
+    checkTrainingWrite();
+    if (d.previewRevision !== trainingRaw || d.previewGeneration !== trainingSaveGeneration) {
+      throw new Error('训练存档在预览后已更新，请重新选择备份文件');
+    }
+    return true;
+  }
+
+  async function applyImport(d, merge) {
+    try {
+      if (!merge && d.partial) throw new Error('含异常数据的备份只允许合并有效部分');
+      const recovering = Boolean(d.training && trainingReadError && damagedTraining && !merge && !d.partial);
+      if (d.partial) {
+        if (!checkPartialImport(d)) return;
+      } else if (d.training) {
+        if (recovering) checkTrainingRevision();
+        else checkTrainingWrite();
+      }
+      const empty = d.training && !Object.keys(d.training.sessions).length;
+      if (recovering || (!merge && empty)) {
+        const prompt = recovering ? (empty ? '此备份没有训练日记录。' : '') + affectedTrainingText() +
+          '确认从备份恢复？损坏原件会先另存。'
+          : '备份没有可替换的训练日记录。' + affectedTrainingText() + '确认清空这些记录？';
+        if (!confirm(prompt)) return;
+        // 原生确认框会阻塞当前页面。让同源其他标签的存储变更先到达，再核对版本。
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      }
+      if (d.training) checkTrainingRevision();
+      const writes = [];
+      const archive = recovering ? recoveryArchive(damagedTraining.raw) : null;
+      if (archive?.write) writes.push([archive.key, damagedTraining.raw]);
+      let nextTrainingRaw;
+      if (d.training) {
+        let local = state;
+        if (merge && !d.partial && persistTimer && state.sessions[selKey]) {
+          const edited = { ...state.sessions[selKey], updatedAt: Date.now() };
+          local = { ...state, sessions: { ...state.sessions, [selKey]: edited } };
+        }
+        const out = merge ? mergeTraining(local, d) : d.training;
+        if (out) {
+          nextTrainingRaw = JSON.stringify(out);
+          writes.push([TKEY, nextTrainingRaw]);
+        }
+      }
+      if (d.habits && (!d.partial || d.habits.length)) {
+        const list = merge ? mergeHabits(readHabits(), d.habits) : d.habits;
+        const nextHabits = JSON.stringify({ habits: list });
+        if (!d.partial || nextHabits !== localStorage.getItem(HKEY)) writes.push([HKEY, nextHabits]);
+      }
+      if (!writes.length) { showToast('没有可追加的记录，训练存档未更新'); return; }
+      const before = writes.map(([key]) => localStorage.getItem(key));
+      if (d.partial && !checkPartialImport(d)) return;
+      let written = 0;
+      try {
+        for (const [key, value] of writes) {
+          if (archive?.write && key === archive.key && localStorage.getItem(key) !== null) {
+            throw new Error('隔离备份已在另一个页面写入，请刷新后再操作');
+          }
+          if (key === TKEY) {
+            if (recovering && localStorage.getItem(archive.key) !== damagedTraining.raw) {
+              throw new Error('无法确认损坏原件已完整保留，恢复已停止');
+            }
+            checkTrainingRevision();
+          }
+          localStorage.setItem(key, value);
+          written += 1;
+        }
+      } catch (err) {
+        try {
+          for (let i = written - 1; i >= 0; i--) {
+            const [key, value] = writes[i];
+            if (localStorage.getItem(key) !== value) continue;
+            if (before[i] === null) localStorage.removeItem(key);
+            else localStorage.setItem(key, before[i]);
+          }
+        } catch (rollbackError) {
+          trainingReadError = '浏览器拒绝恢复导入前的存档，已暂停训练写入。';
+          warnTraining(trainingReadError);
+          throw new Error(err.message + '。' + trainingReadError);
+        }
+        throw err;
+      }
+      if (nextTrainingRaw !== undefined) {
+        clearTimeout(persistTimer);
+        persistTimer = 0;
+        trainingRaw = nextTrainingRaw;
+        trainingSaveGeneration += 1;
+        writePainDraft(null);
+      }
+      location.reload();
+    } catch (err) {
+      alert('导入失败：' + err.message);
+    }
+  }
+
+  let importRequest = 0;
   $('#tImport').addEventListener('change', async (e) => {
     const file = e.target.files && e.target.files[0];
     e.target.value = '';
     if (!file) return;
+    const request = ++importRequest;
+    const unsavedAtSelection = Boolean(persistTimer || trainingSaveFailed);
+    pending = null;
+    $('#impModal').hidden = true;
     try {
-      let d = JSON.parse(await file.text());
-      let converted = false;
-      if (isChatGptExport(d)) {
-        d = { habits: null, training: convertChatGpt(d) };
-        converted = true;
+      const raw = await file.text();
+      if (request !== importRequest) return;
+      pending = prepareImport(JSON.parse(raw));
+      const { converted, issues, partial } = pending;
+      const blocked = Boolean(pending.training && trainingReadError);
+      pending.previewRevision = trainingRaw;
+      pending.previewGeneration = trainingSaveGeneration;
+      if (partial) {
+        if (blocked) throw new Error('当前存档受保护，请选择完整且可恢复的训练备份。');
+        if (!checkPartialImport(pending, unsavedAtSelection)) { pending = null; return; }
       }
-      if (!d || (!d.training && !d.habits)) throw new Error('不是这个应用导出的文件');
-      pending = d;
-      const ns = d.training && d.training.sessions ? Object.keys(d.training.sessions).length : 0;
-      const nh = Array.isArray(d.habits) ? d.habits.length : 0;
+      const append = partial && !blocked ? appendTraining(state, pending) : null;
+      const canAppend = append && (append.addedDays || append.addedTemplates);
+      pending.canMerge = !blocked && (!partial || canAppend || Boolean(pending.habits?.length));
+      pending.canReplace = !partial && (!blocked || Boolean(damagedTraining));
+      if (blocked && !pending.canReplace) throw new Error('当前存档受保护，请选择完整且可恢复的训练备份。');
+      $('#impMerge').hidden = blocked;
+      $('#impMerge').disabled = !pending.canMerge;
+      $('#impMerge').textContent = partial
+        ? (canAppend || !pending.habits?.length ? '仅追加可恢复的新记录' : '仅合并习惯')
+        : '合并：保留两边记录';
+      $('#impReplace').hidden = !pending.canReplace;
+      $('#impReplace').disabled = !pending.canReplace;
+      $('#impReplace').textContent = blocked ? '从备份恢复' : '覆盖：用文件替换';
+      const ns = pending.training ? Object.keys(pending.training.sessions).length : 0;
+      const nh = pending.habits ? pending.habits.length : 0;
+      const recoverable = (partial ? '可恢复 ' : '可导入 ') + ns + ' 天训练。';
       $('#impInfo').textContent = (converted
-        ? '识别到 ChatGPT 导出，已转换为 ' + ns + ' 天训练。'
-        : '文件里有 ' + ns + ' 天训练、' + nh + ' 个习惯。') +
-        '合并会保留两边记录，同一天以更新时间较新的为准。';
+        ? '识别到 ChatGPT 导出，共 ' + pending.sourceRecords + ' 条会话，' + recoverable + '导出的组缺少完成标记，可在导入后手动勾选。'
+        : (pending.training ? '备份原有 ' + pending.sourceRecords + ' 条训练日条目，' + recoverable : '') +
+          '文件里有 ' + nh + ' 个习惯。') +
+        (partial ? '将跳过 ' + issues.records + ' 条会话或模板、' + issues.actions + ' 个动作、' +
+          issues.sets + ' 个组和 ' + issues.fields + ' 处异常字段。' +
+          '该备份包含异常数据，为保护本机记录，同日期训练和身体反馈不会被替换。' +
+          '有 ' + append.retainedDays + ' 天与本机日期冲突，将保留本机记录；可追加 ' + append.addedDays +
+          ' 个新日期、' + append.addedTemplates + ' 个新模板。' +
+          (canAppend ? '' : '没有可追加的训练记录或模板，训练存档不会更新。') +
+          (nh ? '习惯仍按原规则合并。' : '') : '') +
+        (blocked ? '本机训练存档无法安全读取。恢复前会另存损坏原件。' :
+          (partial ? '' : '合并同日记录时，训练优先保留有动作或计时的一份，同类记录取较新的一份。' +
+          '身体反馈按独立版本整份选择，明确清除也参与比较。同版本保留本机反馈。')) +
+        (!partial && pending.training ? affectedTrainingText() : '');
       $('#impModal').hidden = false;
     } catch (err) {
+      pending = null;
+      $('#impModal').hidden = true;
       alert('导入失败：' + err.message);
     }
   });
 
-  $('#impMerge').addEventListener('click', () => {
-    if (!pending) return;
-    const d = pending;
-    pending = null;
-    applyImport(d, true);
-  });
-  $('#impReplace').addEventListener('click', () => {
-    if (!pending) return;
-    const d = pending;
-    pending = null;
-    applyImport(d, false);
-  });
+  $('#impMerge').addEventListener('click', () => takeImport(true));
+  $('#impReplace').addEventListener('click', () => takeImport(false));
   $('#impCancel').addEventListener('click', () => {
     pending = null;
     $('#impModal').hidden = true;

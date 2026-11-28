@@ -3,7 +3,8 @@ const fs = require('fs');
 const path = require('path');
 
 const APP = path.join(__dirname, '..', 'habit-calendar.html');
-const STORE_KEY = 'gym-log-v1';
+const STORE_KEY = 'gym-log-v4';
+const LEGACY_STORE_KEY = 'gym-log-v1';
 
 /** 相对今天的日期键，例如 dk(-1) = 昨天。测试里不要写死日期。 */
 function dk(off) {
@@ -56,7 +57,8 @@ function boot(opts) {
     virtualConsole: vc,
     beforeParse(w) {
       w.alert = (m) => errors.push('alert: ' + m);
-      w.confirm = () => (opts.confirm === undefined ? true : opts.confirm);
+      w.confirm = (message) => typeof opts.confirm === 'function' ? opts.confirm(message, w)
+        : (opts.confirm === undefined ? true : opts.confirm);
       w.prompt = (m, d) => d;
       class FakeCtx {
         constructor() { this.state = 'running'; this.currentTime = 0; this.destination = {}; }
@@ -70,7 +72,12 @@ function boot(opts) {
         resume() { this.state = 'running'; }
       }
       w.AudioContext = FakeCtx;
+      if (opts.legacy) w.localStorage.setItem(LEGACY_STORE_KEY, JSON.stringify(opts.legacy));
       if (opts.seed) w.localStorage.setItem(STORE_KEY, JSON.stringify(opts.seed));
+      if (opts.raw !== undefined) w.localStorage.setItem(STORE_KEY, opts.raw);
+      if (opts.legacyRaw !== undefined) w.localStorage.setItem(LEGACY_STORE_KEY, opts.legacyRaw);
+      if (opts.painDraft) w.sessionStorage.setItem('gym-pain-site-draft-v4', opts.painDraft);
+      if (opts.habits) w.localStorage.setItem('habit-calendar-v1', JSON.stringify({ habits: opts.habits }));
     },
   });
 
@@ -135,8 +142,13 @@ function boot(opts) {
   const stored = () => JSON.parse(win.localStorage.getItem(STORE_KEY));
 
   const goDay = (off) => {
-    const btn = $('#tDays [data-key="' + dk(off) + '"]');
-    if (!btn) throw new Error('日历上找不到 ' + dk(off) + '（可能跨月）');
+    const key = dk(off);
+    const [year, month] = key.split('-').map(Number);
+    const [, viewYear, viewMonth] = $('#tMonth').textContent.match(/^(\d+)年(\d+)月$/);
+    const diff = (year - Number(viewYear)) * 12 + month - Number(viewMonth);
+    for (let i = 0; i < Math.abs(diff); i++) click($(diff < 0 ? '#tPrev' : '#tNext'));
+    const btn = $('#tDays [data-key="' + key + '"]');
+    if (!btn) throw new Error('日历上找不到 ' + key);
     click(btn);
   };
 
@@ -148,4 +160,4 @@ function boot(opts) {
   };
 }
 
-module.exports = { createT, boot, dk };
+module.exports = { createT, boot, dk, STORE_KEY, LEGACY_STORE_KEY };

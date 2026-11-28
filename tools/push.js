@@ -96,7 +96,7 @@ async function api(pathname, opts) {
     parent = sha;
   }
 
-  await api('/git/refs/heads/main', { method: 'PATCH', body: JSON.stringify({ sha: parent, force: true }) });
+  await api('/git/refs/heads/main', { method: 'PATCH', body: JSON.stringify({ sha: parent, force: false }) });
   git(['update-ref', 'refs/remotes/origin/main', parent]);
   console.log('远端 main -> ' + parent.slice(0, 7));
 

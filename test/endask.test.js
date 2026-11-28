@@ -15,11 +15,19 @@ module.exports.run = async (t) => {
   // 1. 只完成一组：不弹
   click(cks()[0]);
   t.eq($('#endAsk').hidden, true, '没做完不该弹结束确认');
+  t.eq($('#restBar').hidden, false, '完成一组后启动组间休息');
+  click($('#tDay [data-act="pauseTrain"]'));
+  t.contains($('#restLabel').textContent, '休息暂停', '暂停训练也会暂停组间休息');
+  click($('#tDay [data-act="resumeTrain"]'));
+  t.eq($('#restBar').classList.contains('paused'), false, '继续训练应恢复组间休息');
+  Object.defineProperty(app.doc, 'visibilityState', { value: 'visible' });
+  for (let i = 0; i < 6; i++) click($('#restMinus'));
+  t.ok(app.osc() > 0, '休息结束后仍触发提示音');
 
   // 2. 完成最后一组：弹，但不写结束时间
   click(cks()[1]);
   t.eq($('#endAsk').hidden, false, '打勾最后一组应弹出结束确认');
-  t.contains($('#endAskDesc').textContent, '组', '弹层应显示组数');
+  t.contains($('#endAskDesc').textContent, '已完成 2/2 组 · 实际容量 1.6 吨', '弹层应显示完成组数和容量');
   t.eq(stored().sessions[dk(-6)].endAt, 0, '未确认前不该写结束时间');
 
   // 3. 点「还没完」：关闭，继续计时
@@ -42,9 +50,11 @@ module.exports.run = async (t) => {
   t.eq($('#endAsk').hidden, false, '新增动作做完后应再次询问');
 
   // 6. 确认结束
+  const confirmAt = Date.now();
   click($('#endYes'));
   t.eq($('#endAsk').hidden, true, '点结束应关闭弹层');
-  t.ok(stored().sessions[dk(-6)].endAt > 0, '点结束应写入结束时间');
+  const endAt = stored().sessions[dk(-6)].endAt;
+  t.ok(endAt >= confirmAt && endAt <= Date.now(), '结束时间以点击确认为准');
   t.ok(!!$('#tDay .repcard'), '结束后应出现评估卡');
   t.eq($('#trainClock'), null, '结束后不该还有运行中的时钟');
 

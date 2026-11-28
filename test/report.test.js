@@ -39,7 +39,7 @@ module.exports.run = async (t) => {
   const txt = card.textContent;
   t.contains(txt, '本次训练', '评估卡缺标题');
   t.contains(txt, '50 分钟', '时长应为 3600000-600000=50 分钟');
-  t.contains(txt, '3 组', '工作组数应为 3（热身不计）');
+  t.contains(txt, '已完成 3/3 组', '计划和已完成工作组数均为 3（热身不计）');
   t.contains(txt, '含 1 组热身', '评估卡没标热身组数');
   t.contains(txt, '容量', '评估卡缺容量行');
   t.contains(txt, '比上次', '缺少与上次同类型的对比');
