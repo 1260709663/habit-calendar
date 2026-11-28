@@ -22,10 +22,11 @@ module.exports.run = async (t) => {
 
   const readBtn = $('#chips .chip');
   click(readBtn);
-  click($('#board .check'));
+  click($('#hToday .check'));
+  click($('#hToday [data-h-action="calendar"]'));
   t.eq($('#board .day.today').getAttribute('aria-pressed'), 'true', '训练统计不影响习惯打卡');
   click($('#board .day.today'));
-  t.eq($('#board .check').classList.contains('on'), false, '习惯仍可取消打卡');
+  t.eq($('#hToday .check').classList.contains('on'), false, '习惯仍可取消打卡');
 
   goDay(-8);
   t.contains(summary(), '已完成 0/2 组 · 实际容量 0 kg', '旧存档不能从重量、次数和 RIR 推断完成');

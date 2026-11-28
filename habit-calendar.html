@@ -393,7 +393,50 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
   .item.pr .isets{color:#e8c35a}
   .prbadge{background:#4a3c10;color:#ffdf8a}
 }
-@media (max-width:820px){.train-grid{grid-template-columns:1fr}}
+@media (max-width:820px){
+  .train-grid{grid-template-columns:1fr}
+  /* H18A：移动端把当日训练主体提到日历与分析模块之前 */
+  #tDay{order:-1}
+}
+/* H18B：面板级折叠头，只用原生 details，不改动内部渲染 */
+.foldhead{list-style:none;cursor:pointer;display:flex;align-items:center;justify-content:space-between;gap:8px}
+.foldhead::-webkit-details-marker{display:none}
+.foldhead h2,.foldhead h3{margin:0;font-size:14px}
+.foldhead::after{content:'▾';color:var(--muted);font-size:12px;line-height:1}
+details[open]>.foldhead::after{content:'▴'}
+.foldbody{padding-top:10px}
+.dayanalysis{margin-top:12px;border-top:1px dashed var(--line);padding-top:10px}
+.dayanalysis>summary{cursor:pointer;font-size:13px;color:var(--muted);font-weight:600}
+/* H18D：返回当日动作区，位置高于组间休息条，避免遮挡 */
+.jumpday{position:fixed;right:calc(12px + env(safe-area-inset-right,0px));bottom:calc(72px + env(safe-area-inset-bottom,0px));
+  z-index:55;padding:8px 12px;border:1px solid var(--line);border-radius:999px;background:var(--card);
+  color:var(--ink);font-size:12px;box-shadow:0 8px 20px -12px rgba(0,0,0,.45)}
+.jumpday[hidden]{display:none}
+/* 移动端休息条固定在底部，返回按钮抬到它上方，避免遮挡计时与按钮 */
+@media (max-width:820px){
+  .jumpday{bottom:calc(118px + env(safe-area-inset-bottom,0px))}
+}
+#tDay{scroll-margin-top:10px}
+.hviews,.hactions{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:10px 0}
+.hviews [aria-pressed=true]{background:#3569c7;color:white}
+.hsection{margin:10px 0;padding:12px 14px}
+.hsection h2{font-size:15px;margin:0 0 5px}
+.hrow{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 0;border-bottom:1px solid var(--line)}
+.hrow:last-child{border:0}.hrow button:first-child{min-width:0;text-align:left;overflow-wrap:anywhere}
+.hrow>b{min-width:0;overflow-wrap:anywhere}
+.hrow [data-h-action=calendar]{border-inline-start:3px solid var(--habit-color,var(--line))}
+.hform{display:grid;grid-template-columns:repeat(auto-fit,minmax(122px,1fr));gap:6px}
+.hform label{display:grid;gap:4px;min-width:0}
+.hform input,.hform select,.hselect{max-width:100%;min-width:0;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:6px;padding:6px}
+.hheat{display:grid;grid-template-rows:repeat(7,21px);grid-auto-flow:column;grid-auto-columns:21px;gap:3px;overflow:auto;padding:5px 2px}
+.hheat button{border:1px solid var(--line);border-radius:3px;background:var(--cell);font-size:10px;padding:0;color:var(--ink)}
+.hheat [data-status=completed]{background:#3569c7;color:white}
+.hheat [data-status=due]{border:2px solid #e09b33}
+.hheat [data-status=unknown]{border-style:dashed}
+.hheat [data-status=archived]{opacity:.45}
+.hheat [data-status=upcoming]{background:transparent}
+.hheat [data-status=unscheduled]{background:var(--body)}
+.htrend{width:100%;font-size:12px;border-collapse:collapse}.htrend td,.htrend th{text-align:left;border-bottom:1px solid var(--line);padding:4px}
 </style>
 </head>
 <body>
@@ -408,7 +451,8 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
     <button class="tab" type="button" role="tab" data-tab="train" aria-selected="false">训练</button>
   </nav>
   <div id="tab-habits">
-  <div id="warn" class="warn" hidden>浏览器禁止了本地存储，打卡记录无法保存。请换用 Chrome 或 Edge 打开。</div>
+  <div id="warn" class="warn" role="status" hidden></div>
+  <button class="mini" id="habitRaw" type="button" hidden>导出原始习惯存档</button>
 
   <div class="top">
     <div>
@@ -418,6 +462,15 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
     <div class="pill" id="todayStat"></div>
   </div>
 
+  <nav class="hviews" aria-label="习惯视图">
+    <button class="mini" type="button" data-h-view="today">今日</button>
+    <button class="mini" type="button" data-h-view="stats">统计</button>
+    <button class="mini" type="button" data-h-view="manage">管理</button>
+  </nav>
+  <div id="hToday"></div>
+  <div id="hStats" hidden></div>
+  <div id="hManage" hidden></div>
+  <div id="hAdd">
   <form class="card-panel add" id="addForm">
     <select id="emoji" aria-label="图标">
       <option>🌱</option><option>📚</option><option>🏃</option><option>💧</option><option>🧘</option>
@@ -427,8 +480,13 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
     <div class="swatches" id="swatches" role="group" aria-label="颜色"></div>
     <button class="btn" type="submit">添加</button>
   </form>
+  <div class="empty" id="empty" hidden>
+    <h2>还没有习惯</h2>
+    <div class="chips" id="chips"></div>
+  </div>
+  </div>
 
-  <div class="monthbar">
+  <div id="hCalendar" hidden><div class="monthbar">
     <button class="nav" id="prev" aria-label="上一月" type="button">‹</button>
     <h2 id="monthLabel"></h2>
     <button class="nav" id="next" aria-label="下一月" type="button">›</button>
@@ -436,15 +494,11 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
   </div>
 
   <div class="board" id="board"></div>
-  <div class="empty" id="empty" hidden>
-    <h2>还没有习惯</h2>
-    <p>先加一个想坚持的小事，之后点日历格子就能打卡。</p>
-    <div class="chips" id="chips"></div>
   </div>
 
   <div class="foot">
     <button class="btn ghost" id="exportBtn" type="button">导出备份</button>
-    <label class="btn ghost">导入（覆盖）<input id="importFile" type="file" accept=".json,application/json" hidden></label>
+    <label class="btn ghost">导入备份<input id="importFile" type="file" accept=".json,application/json" hidden></label>
     <span>数据只保存在本机浏览器，建议偶尔导出备份</span>
   </div>
   </div><!-- /tab-habits -->
@@ -461,31 +515,39 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
 
     <div class="train-grid">
       <div>
-        <section class="card-panel cal">
-          <div class="calbar">
-            <button class="nav" id="tPrev" aria-label="上一月" type="button">‹</button>
-            <h2 id="tMonth"></h2>
-            <button class="nav" id="tNext" aria-label="下一月" type="button">›</button>
+        <details class="card-panel cal" id="tCalFold" data-fold="tCal">
+          <summary class="foldhead"><h2>训练日历</h2></summary>
+          <div class="foldbody">
+            <div class="calbar">
+              <button class="nav" id="tPrev" aria-label="上一月" type="button">‹</button>
+              <h2 id="tMonth"></h2>
+              <button class="nav" id="tNext" aria-label="下一月" type="button">›</button>
+            </div>
+            <div class="dow" aria-hidden="true"><span>一</span><span>二</span><span>三</span><span>四</span><span>五</span><span>六</span><span>日</span></div>
+            <div class="days" id="tDays"></div>
+            <div class="legend" id="tLegend"></div>
           </div>
-          <div class="dow" aria-hidden="true"><span>一</span><span>二</span><span>三</span><span>四</span><span>五</span><span>六</span><span>日</span></div>
-          <div class="days" id="tDays"></div>
-          <div class="legend" id="tLegend"></div>
-        </section>
-        <section class="card-panel week">
-          <div class="dose-main"><h3>训练建议</h3><button class="mini" id="a1Open" type="button">查看 A1</button></div>
-        </section>
-        <section class="card-panel week">
-          <h3>训练量统计</h3>
-          <div id="tWeek"></div>
-        </section>
-        <section class="card-panel week">
-          <h3>训练负荷与恢复观察</h3>
-          <div id="tBody"></div>
-        </section>
+        </details>
+        <details class="card-panel week" id="tA1Fold" data-fold="tA1">
+          <summary class="foldhead"><h3>训练建议</h3></summary>
+          <div class="foldbody"><div class="dose-main">
+            <span class="muted">按 A1 模型给出当日建议</span>
+            <button class="mini" id="a1Open" type="button">查看 A1</button>
+          </div></div>
+        </details>
+        <details class="card-panel week" id="tD1Fold" data-fold="tD1">
+          <summary class="foldhead"><h3>训练量统计</h3></summary>
+          <div id="tWeek" class="foldbody"></div>
+        </details>
+        <details class="card-panel week" id="tF1Fold" data-fold="tF1">
+          <summary class="foldhead"><h3>训练负荷与恢复观察</h3></summary>
+          <div id="tBody" class="foldbody"></div>
+        </details>
       </div>
 
       <section class="card-panel dayp" id="tDay"></section>
     </div>
+    <button class="jumpday" id="toDayActions" type="button" hidden>↑ 回到训练动作</button>
 
     <div class="foot">
       <button class="btn ghost" id="tExport" type="button">导出全部数据</button>
@@ -621,283 +683,619 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
 </div>
 
 <script>
-(function () {
+/* ---- H18C：独立的界面偏好，与训练／习惯业务存档完全分离 ----
+   只保存折叠状态；键或值不合规时整份回退默认，读不到或写失败都不影响业务存档。 */
+const uiPrefs = (() => {
   'use strict';
-
-  const KEY = 'habit-calendar-v1';
-  const PALETTE = ['#4f8cff', '#22b573', '#f08c2e', '#9b6bff', '#e5484d', '#12a8b8', '#c9a227', '#e05a8f'];
-  const SUGGEST = [['💧', '喝水'], ['📚', '阅读'], ['🏃', '运动'], ['🛌', '早睡'], ['✍️', '写日记']];
-  const WD = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
-  const DAY = 86400000;
-
-  const $ = (s, root) => (root || document).querySelector(s);
-  const pad = (n) => String(n).padStart(2, '0');
-  const keyOf = (y, m, d) => y + '-' + pad(m) + '-' + pad(d);
-  const toKey = (dt) => keyOf(dt.getFullYear(), dt.getMonth() + 1, dt.getDate());
-  const dayNum = (key) => {
-    const p = key.split('-').map(Number);
-    return Date.UTC(p[0], p[1] - 1, p[2]) / DAY;
+  const KEY = 'gym-ui-prefs-v1';
+  const FIELDS = ['tCal','tA1','tD1','tF1','tDayAnalysis','habitDone'];
+  const mobile = () => { try { return Boolean(window.matchMedia && window.matchMedia('(max-width: 820px)').matches); } catch (err) { return false; } };
+  // 首次使用：桌面全展开；移动端折叠分析面板。动作区不在 details 内，始终可见。
+  const defaults = { tCal:!mobile(), tA1:!mobile(), tD1:!mobile(), tF1:!mobile(), tDayAnalysis:!mobile(), habitDone:false };
+  const known = (k) => FIELDS.indexOf(k) !== -1;
+  const values = (() => {
+    const out = { ...defaults };
+    let raw = null;
+    try { raw = localStorage.getItem(KEY); } catch (err) { return out; }
+    if (!raw) return out;
+    let parsed = null;
+    try { parsed = JSON.parse(raw); } catch (err) { return out; }
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return out;
+    for (const k of FIELDS) if (typeof parsed[k] === 'boolean') out[k] = parsed[k];
+    return out;
+  })();
+  return {
+    KEY,
+    get: (k) => known(k) ? values[k] : false,
+    set(k, v) {
+      if (!known(k) || typeof v !== 'boolean' || values[k] === v) return;
+      values[k] = v;
+      try { localStorage.setItem(KEY, JSON.stringify(values)); } catch (err) { /* 偏好保存失败只影响下次默认值 */ }
+    },
   };
-  const fromDayNum = (n) => {
-    const dt = new Date(n * DAY);
-    return keyOf(dt.getUTCFullYear(), dt.getUTCMonth() + 1, dt.getUTCDate());
+})();
+const habitApp = (() => {
+  'use strict';
+  const KEY = 'habit-calendar-v2', LEGACY = 'habit-calendar-v1', DAY = 86400000;
+  const PALETTE = ['#4f8cff','#22b573','#f08c2e','#9b6bff','#e5484d','#12a8b8','#c9a227','#e05a8f'];
+  const SUGGEST = [['💧','喝水'],['📚','阅读'],['🏃','运动'],['🛌','早睡'],['✍️','写日记']];
+  const ICONS = [...new Set(['🌱','🧘','💪','🎯','🍎',...SUGGEST.map(([icon]) => icon)])];
+  const MODES = { daily:'每日', weekdays:'指定星期', weeklyCount:'每周次数' };
+  const SOURCES = { manual:'手动', any:'任意训练', resistance:'抗阻', stability:'稳定', cardio:'有氧' };
+  const STATUS = { completed:'已记录完成', due:'固定计划到期未记录', unscheduled:'非计划日', unknown:'未知',
+    upcoming:'未到期', archived:'归档', weekly:'周目标记录日' };
+  const $ = (s, root = document) => root.querySelector(s);
+  const own = (o,k) => Object.prototype.hasOwnProperty.call(o,k);
+  const record = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+  const text = (v, max) => typeof v === 'string' && v.trim() && v.length <= max && !/[\x00-\x1f\x7f]/.test(v);
+  const colorOK = (c) => typeof c === 'string' && /^#[\da-f]{6}$/i.test(c);
+  const stamp = (v) => Number.isSafeInteger(v) && v >= 0;
+  const pad = (n) => String(n).padStart(2,'0');
+  const keyOf = (y,m,d) => String(y).padStart(4,'0') + '-' + pad(m) + '-' + pad(d);
+  const toKey = (d) => keyOf(d.getFullYear(),d.getMonth()+1,d.getDate());
+  const num = (key) => {
+    const [y,m,d] = key.split('-').map(Number);
+    const when = new Date(0);
+    when.setUTCFullYear(y,m-1,d);
+    return when.getTime()/DAY;
   };
-  const uid = () => (window.crypto && crypto.randomUUID
-    ? crypto.randomUUID()
-    : 'h' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7));
-  const esc = (s) => String(s).replace(/[&<>"']/g, (c) => (
-    { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]
-  ));
+  const key = (n) => {
+    const d = new Date(n*DAY);
+    return keyOf(d.getUTCFullYear(),d.getUTCMonth()+1,d.getUTCDate());
+  };
+  const validDate = (v) => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) && key(num(v)) === v;
+  const weekday = (n) => ((n+3)%7+7)%7;
+  const monday = (n) => n-weekday(n);
+  const nowDay = () => toKey(new Date());
+  const esc = (s) => String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);
+  const same = (a,b) => JSON.stringify(a) === JSON.stringify(b);
+  const empty = () => ({ habitSchemaVersion:2, habits:[], deletedHabits:[] });
+  const invalid = (why) => { throw new Error(why); };
+  const ruleOK = (r) => own(MODES,r.mode) && (r.mode === 'daily' ||
+    (r.mode === 'weekdays' && Array.isArray(r.weekdays) && r.weekdays.length > 0 &&
+      r.weekdays.every((x,i) => Number.isInteger(x) && x >= 1 && x <= 7 && (!i || x > r.weekdays[i-1]))) ||
+    (r.mode === 'weeklyCount' && Number.isInteger(r.target) && r.target >= 1 && r.target <= 7));
+  const sameRule = (a,b) => a.mode===b.mode && a.target===b.target && same(a.weekdays,b.weekdays);
 
-  const today = new Date();
-  const todayKey = toKey(today);
-
-  // 今天还没打卡时，连续天数从昨天往前算，避免早上打开就显示中断
-  function currentStreak(days, tKey) {
-    let n = dayNum(tKey);
-    if (!days[tKey]) n -= 1;
-    let count = 0;
-    while (days[fromDayNum(n)]) { count += 1; n -= 1; }
-    return count;
-  }
-
-  function longestStreak(days) {
-    const nums = Object.keys(days).map(dayNum).sort((a, b) => a - b);
-    let best = 0, run = 0, prev = null;
-    for (const n of nums) {
-      run = (prev !== null && n === prev + 1) ? run + 1 : 1;
-      if (run > best) best = run;
-      prev = n;
+  function validate(raw) {
+    if (record(raw) && Number.isInteger(raw.habitSchemaVersion) && raw.habitSchemaVersion > 2) invalid('习惯存档来自较新版本');
+    if (!record(raw) || raw.habitSchemaVersion !== 2 || !Array.isArray(raw.habits) || !Array.isArray(raw.deletedHabits)) {
+      invalid('习惯 V2 存档结构无效');
     }
-    return best;
-  }
-
-  function normalizeHabit(h, i) {
-    const days = {};
-    const src = (h && typeof h.days === 'object' && h.days) || {};
-    for (const k of Object.keys(src)) {
-      if (src[k] && /^\d{4}-\d{2}-\d{2}$/.test(k)) days[k] = 1;
-    }
-    return {
-      id: typeof h.id === 'string' && h.id ? h.id : uid(),
-      name: String(h.name).slice(0, 24),
-      emoji: typeof h.emoji === 'string' && h.emoji ? h.emoji.slice(0, 4) : '🌱',
-      color: /^#[0-9a-f]{6}$/i.test(h.color || '') ? h.color : PALETTE[i % PALETTE.length],
-      days: days,
-      updatedAt: Number(h.updatedAt) || 0,
+    const ids = new Set();
+    const unique = (h) => {
+      if (!record(h) || !text(h.id,160) || ids.has(h.id)) invalid('习惯身份无效或重复');
+      ids.add(h.id);
     };
+    const historyOK = (history, predicate) => Array.isArray(history) && history.length > 0 && history.every((row,i) =>
+      record(row) && validDate(row.from) && (!i || row.from > history[i-1].from) && predicate(row));
+    for (const h of raw.habits) {
+      unique(h);
+      if (!text(h.name,24) || !text(h.emoji,24) || !colorOK(h.color) || !stamp(h.order) || !stamp(h.revision) || !stamp(h.updatedAt) ||
+        !validDate(h.coverageFrom) || (h.createdOn !== null && (!validDate(h.createdOn) || h.createdOn > h.coverageFrom)) ||
+        !historyOK(h.rules,ruleOK) || h.rules.slice(1).some(r=>weekday(num(r.from))!==0) ||
+        !historyOK(h.activityHistory,r=>typeof r.active === 'boolean') ||
+        !historyOK(h.sourceHistory,r=>typeof r.source === 'string' && own(SOURCES,r.source)) ||
+        [h.rules,h.activityHistory,h.sourceHistory].some(seq=>seq[0].from !== h.coverageFrom) || !record(h.days) ||
+        Object.entries(h.days).some(([date,d]) => !validDate(date) || !record(d) || typeof d.done !== 'boolean' ||
+          !(d.at === null || stamp(d.at)))) invalid('习惯配置、历史规则或打卡日期无效');
+    }
+    for (const tomb of raw.deletedHabits) {
+      unique(tomb);
+      if (!stamp(tomb.at)) invalid('习惯删除标识无效');
+    }
+    return raw;
   }
 
+  function initial(fields, today) {
+    return { ...fields, coverageFrom:today, rules:[{ from:today, mode:'daily' }],
+      activityHistory:[{ from:today,active:true }], sourceHistory:[{ from:today,source:'manual' }] };
+  }
+
+  function migrate(raw, today = nowDay()) {
+    if (record(raw) && own(raw,'habitSchemaVersion')) return validate(raw);
+    if (record(raw) && own(raw,'version') && raw.version !== 1) invalid('不支持此旧习惯备份格式版本');
+    const list = Array.isArray(raw) ? raw : raw?.habits;
+    if (!Array.isArray(list)) invalid('旧习惯存档缺少列表');
+    return validate({ ...empty(), habits:list.map((h,i)=>{
+      if (!record(h) || !text(h.id,160) || !text(h.name,24) || (h.days != null && !record(h.days)) ||
+        (h.color != null && !colorOK(h.color)) || (h.emoji != null && !text(h.emoji,24)) ||
+        (h.updatedAt != null && !stamp(h.updatedAt))) invalid('旧习惯身份或字段无效');
+      const days = Object.fromEntries(Object.entries(h.days || {}).map(([date,value])=>{
+        if (!validDate(date) || ![1,0,true,false].includes(value)) invalid('旧习惯日期或完成标记无效');
+        return [date,{ done:Boolean(value), at:null }];
+      }));
+      return initial({ id:h.id,name:h.name,emoji:h.emoji ?? '🌱',color:h.color ?? PALETTE[i%PALETTE.length],order:i,
+        createdOn:h.createdOn ?? null,revision:0,updatedAt:h.updatedAt ?? 0,days },today);
+    }) });
+  }
+
+  let state = empty(), revision = null, legacyAtLoad = null, damaged = null, blocked = '', future = false;
+  function warn(message) {
+    $('#warn').textContent = message;
+    $('#warn').hidden = !message;
+    $('#habitRaw').hidden = !damaged;
+  }
+  function protect(message) { blocked = message; warn(message); }
   function load() {
+    let parsed;
     try {
-      const raw = localStorage.getItem(KEY);
-      if (!raw) return { habits: [] };
-      const data = JSON.parse(raw);
-      const list = Array.isArray(data) ? data : (data && data.habits);
-      if (!Array.isArray(list)) return { habits: [] };
-      return { habits: list.filter((h) => h && typeof h.name === 'string').map(normalizeHabit) };
+      revision = localStorage.getItem(KEY);
+      const source = revision !== null ? KEY : LEGACY;
+      const raw = revision ?? (legacyAtLoad = localStorage.getItem(LEGACY));
+      if (raw === null) return;
+      damaged = { key:source, raw };
+      parsed = JSON.parse(raw);
+      const next = source === KEY ? validate(parsed) : migrate(parsed);
+      if (source === LEGACY) {
+        if (localStorage.getItem(KEY) !== null || localStorage.getItem(LEGACY) !== raw) invalid('习惯存档在迁移期间已更新，请刷新');
+        const bytes = JSON.stringify(next);
+        localStorage.setItem(KEY,bytes);
+        revision = bytes;
+      }
+      state = next;
+      damaged = null;
     } catch (err) {
-      return { habits: [] };
+      future = Number.isInteger(parsed?.habitSchemaVersion) && parsed.habitSchemaVersion > 2;
+      protect('习惯存档无法安全读取或迁移，已保留原件并暂停写入。' + err.message);
     }
   }
 
-  let state = load();
-  const view = { y: today.getFullYear(), m: today.getMonth() + 1 };
+  function checkVersion(expected) {
+    if (revision !== expected || localStorage.getItem(KEY) !== expected ||
+      (expected === null && localStorage.getItem(LEGACY) !== legacyAtLoad) ||
+      (damaged && localStorage.getItem(damaged.key) !== damaged.raw)) invalid('习惯存档已更新，请刷新并重新预览');
+  }
+  function check(expected, recovery = false) {
+    if (blocked && !recovery) invalid(blocked);
+    if (recovery && (!damaged || future)) invalid('当前习惯存档无法使用此版本恢复');
+    checkVersion(expected);
+  }
+
+  function merge(local, incoming) {
+    const tombs = new Map(local.deletedHabits.map(h=>[h.id,h]));
+    for (const h of incoming.deletedHabits) if (!tombs.has(h.id) || h.at > tombs.get(h.id).at) tombs.set(h.id,h);
+    const byId = new Map(local.habits.map(h=>[h.id,h]));
+    let configConflicts = 0, dateConflicts = 0;
+    for (const h of incoming.habits) {
+      const existing = byId.get(h.id);
+      if (!existing) { byId.set(h.id,h); continue; }
+      if (tombs.has(h.id)) continue;
+      const { days, ...config } = h;
+      const { days:localDays, ...localConfig } = existing;
+      if (!same(config,localConfig)) configConflicts++;
+      const mergedDays = { ...localDays };
+      for (const [date,row] of Object.entries(days)) {
+        const localRow = mergedDays[date];
+        if (!localRow || (row.at !== null && (localRow.at === null || row.at > localRow.at))) mergedDays[date] = row;
+        else if (row.at === localRow.at && row.done !== localRow.done) dateConflicts++;
+      }
+      byId.set(h.id,{ ...existing, days:mergedDays });
+    }
+    const kept = [...byId.values()].filter(h=>!tombs.has(h.id));
+    // 删除影响只按合并结果统计：本机存在但被删除标识移除的习惯，才是这次合并真正丢掉的记录。
+    const keptIds = new Set(kept.map(h=>h.id));
+    const removed = local.habits.filter(h=>!keptIds.has(h.id)).map(h=>({
+      id:h.id,name:h.name,days:Object.values(h.days).filter(d=>d.done).length,
+    }));
+    return { archive:validate({ ...empty(), habits:kept, deletedHabits:[...tombs.values()] }),
+      configConflicts,dateConflicts,removed };
+  }
+
+  function download(value, filename, raw = false) {
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(new Blob([raw ? value : JSON.stringify(value,null,2)],{ type:'application/json' }));
+    link.download = filename;
+    link.click();
+    setTimeout(()=>URL.revokeObjectURL(link.href),1000);
+  }
+
+  function install(bytes, value) {
+    revision = bytes;
+    state = value;
+    damaged = null;
+    blocked = '';
+    future = false;
+    warn('');
+    render();
+  }
+
+  function commit(build) {
+    try {
+      const before = revision;
+      check(before);
+      const next = validate(build(state));
+      const bytes = JSON.stringify(next);
+      check(before);
+      localStorage.setItem(KEY,bytes);
+      install(bytes,next);
+      return true;
+    } catch (err) { warn('习惯保存未完成。' + err.message); return false; }
+  }
+
+  const at = (history, date) => history.findLast(r=>r.from<=date);
+  const active = (h,date) => at(h.activityHistory,date)?.active ?? true;
+  const source = (h,date) => at(h.sourceHistory,date)?.source || 'manual';
+  const rule = (h,date) => at(h.rules,date);
+  let training = () => 'unknown';
+  function dayInfo(h,date,today = nowDay(),evidence = training) {
+    const frequency = rule(h,date);
+    const archived = !active(h,date);
+    const bound = source(h,date);
+    const covered = date >= h.coverageFrom && (!h.createdOn || date >= h.createdOn);
+    const scheduled = covered && !archived && !!frequency &&
+      (frequency.mode === 'daily' || (frequency.mode === 'weekdays' && frequency.weekdays.includes(weekday(num(date))+1)));
+    if (date > today) return { status:'upcoming', done:false, known:false, scheduled, archived,bound,frequency };
+    const result = bound === 'manual' ? (h.days[date]?.done ? 'completed' : 'notRecorded')
+      : archived ? 'notRecorded' : evidence(date,bound);
+    const done = result === 'completed';
+    const known = result !== 'unknown';
+    const status = done ? 'completed' : archived ? 'archived' : (!known || !covered) ? 'unknown'
+      : scheduled ? date === today ? 'upcoming' : 'due' : frequency?.mode === 'weeklyCount' ? 'weekly' : 'unscheduled';
+    return { status,done,known,scheduled,archived,bound,frequency };
+  }
+
+  function weekInfo(h,start,today,evidence = training) {
+    const w = Array.from({ length:7 },(_,i)=>dayInfo(h,key(start+i),today,evidence));
+    const frequency = w[0].frequency;
+    const full = frequency?.mode === 'weeklyCount' && w.every(d=>!d.archived && d.frequency?.from === frequency.from)
+      && key(start)>=h.coverageFrom && (!h.createdOn || key(start)>=h.createdOn);
+    const ended = key(start+6)<today;
+    const unknown = w.filter((d,i)=>key(start+i)<=today && !d.known && !d.archived).length;
+    const known = ended && !unknown;
+    const actual = w.filter(d=>d.done).length;
+    return { start:key(start),end:key(start+6),full:!!full,ended,known,unknown,actual,target:frequency?.target ?? null,
+      usable:Boolean(full&&known), frequency };
+  }
+
+  function habitStats(h,from,to,today = nowDay(),evidence = training) {
+    const segments = new Map();
+    const get = (rule) => {
+      if (!segments.has(rule.from)) segments.set(rule.from,{ from:rule.from,mode:rule.mode,done:0,known:0,expected:0 });
+      return segments.get(rule.from);
+    };
+    let actual = 0;
+    for (let n=num(from);n<=num(to)&&key(n)<=today;n++) {
+      const date=key(n),info=dayInfo(h,date,today,evidence);
+      if (info.done) actual++;
+      if (info.scheduled && date<today) {
+        const s=get(info.frequency);
+        s.expected++;
+        if (info.known) { s.known++; if (info.done) s.done++; }
+      }
+      if (weekday(n)!==6 || date>=today) continue;
+      const week=weekInfo(h,n-6,today,evidence);
+      if (!week.full) continue;
+      const s=get(week.frequency);
+      s.expected+=week.target;
+      if (week.usable) { s.known+=week.target; s.done+=Math.min(week.actual,week.target); }
+    }
+    return { actual,segments:[...segments.values()].map(s=>({ ...s,
+      rate:s.known?s.done/s.known:null,coverage:s.expected?s.known/s.expected:null })) };
+  }
+
+  function streaks(h,today = nowDay(),evidence = training) {
+    const longest = { daily:0,weekdays:0,weeklyCount:0 };
+    let current = 0, epoch, uncertain = false;
+    for (let n=num(h.coverageFrom);n<=num(today);n++) {
+      const date=key(n),info=dayInfo(h,date,today,evidence),f=info.frequency;
+      if (!f) continue;
+      if (!epoch || !sameRule(epoch,f)) { epoch=f; current=0; uncertain=false; }
+      if (f.mode==='weeklyCount') {
+        if (weekday(n)!==6 && date!==today) continue;
+        const w=weekInfo(h,monday(n),today,evidence);
+        if (!w.full) continue;
+        if (w.ended && !w.known) { current=0;uncertain=true; }
+        else if (w.actual>=w.target) current++;
+        else if (w.ended) { current=0;uncertain=false; }
+      } else {
+        if (!info.scheduled) continue;
+        if (info.done) current++;
+        else if (date<today) { current=0;uncertain=!info.known; }
+      }
+      longest[f.mode]=Math.max(longest[f.mode],current);
+    }
+    return { current,longest,uncertain,mode:rule(h,today)?.mode || 'daily' };
+  }
+
+  function heatDays(year) {
+    const from=num(keyOf(year,1,1)),to=num(keyOf(year,12,31));
+    return { lead:weekday(from), dates:Array.from({length:to-from+1},(_,i)=>key(from+i)),
+      columns:Math.ceil((weekday(from)+to-from+1)/7) };
+  }
+
+  function replaceAt(history, entry, equal) {
+    const previous = history.filter(r=>r.from<entry.from).at(-1);
+    const next = history.filter(r=>r.from!==entry.from);
+    if (!previous || !equal(previous,entry)) next.push(entry);
+    return next.sort((a,b)=>a.from.localeCompare(b.from));
+  }
+
+  function update(id,change) {
+    return commit(a=>({ ...a, habits:a.habits.map(h=>h.id===id?
+      { ...change(h),updatedAt:Date.now(),revision:h.revision+1 }:h) }));
+  }
+
+  function toggle(id,date) {
+    const today=nowDay(),h=state.habits.find(h=>h.id===id);
+    if (!h || !validDate(date) || date>today || source(h,date)!=='manual' || !active(h,date)) return false;
+    return commit(a=>({ ...a, habits:a.habits.map(row=>row.id!==id?row:{
+      ...row,days:{ ...row.days,[date]:{ done:!row.days[date]?.done,at:Math.max(Date.now(),(row.days[date]?.at ?? -1)+1) } },
+    }) }));
+  }
+
+  function add(name,emoji,color) {
+    name=name.trim();
+    if (!text(name,24)) return false;
+    const id=globalThis.crypto?.randomUUID?.() || 'h' + Date.now().toString(36) + Math.random().toString(36).slice(2);
+    const today=nowDay();
+    return commit(a=>({ ...a, habits:[...a.habits,initial({ id,name,emoji,color,order:Math.max(-1,...a.habits.map(h=>h.order))+1,
+      createdOn:today,revision:1,updatedAt:Date.now(),days:{} },today)] }));
+  }
+
+  let today = nowDay(), page = 'today', statId = '', windowDays = 7, trendMode = 'week';
+  let heatYear = Number(today.slice(0,4)), heatScope = 'all', heatSelection = '', calendar = '';
+  let month = today.slice(0,7), editing = '', collapse = uiPrefs.get('habitDone'), timer;
   let pickedColor = PALETTE[0];
+  const sorted = () => [...state.habits].sort((a,b)=>a.order-b.order || a.id.localeCompare(b.id));
+  const btn = (action,label,id = '', extra = '') => '<button ' + (extra.startsWith('class=')?'':'class="mini" ') + 'type="button" data-h-action="' + action +
+    '" data-id="' + esc(id) + '" ' + extra + '>' + label + '</button>';
+  const options = (obj,v) => Object.entries(obj).map(([k,label])=>'<option value="'+esc(k)+'"'+
+    (k===String(v)?' selected':'')+'>'+esc(label)+'</option>').join('');
+  const section = (title,html) => '<section class="card-panel hsection"><h2>'+title+'</h2>'+html+'</section>';
+  const rate = n=>n===null?'—':Math.round(n*1000)/10+'%';
+  function ruleText(r) {
+    if (!r) return '频率未知';
+    if (r.mode==='daily') return '每日';
+    return r.mode==='weeklyCount'?'每周 '+r.target+' 次':'周'+r.weekdays.map(n=>'一二三四五六日'[n-1]).join('、');
+  }
+  function checkButton(h,d,date) {
+    if (d.bound!=='manual') return '<span>'+esc(SOURCES[d.bound])+' · '+(d.done?'有记录':d.known?'未记录':'未知')+'</span>';
+    return btn('toggle',d.done?'✓ 已打':'打卡',h.id,'class="check '+(d.done?'on':'')+'" data-date="'+date+'" aria-pressed="'+d.done+'"'+
+      (date>today||d.archived?' disabled':''));
+  }
 
-  function save() {
-    try {
-      localStorage.setItem(KEY, JSON.stringify(state));
-    } catch (err) {
-      $('#warn').hidden = false;
+  function renderToday() {
+    const all=sorted().filter(h=>active(h,today)).map(h=>[h,dayInfo(h,today,today)]);
+    const fixed=all.filter(([,d])=>d.scheduled);
+    const split=[['今日固定任务',fixed],['本周弹性任务',all.filter(([,d])=>d.frequency?.mode==='weeklyCount')],
+      ['今日非计划任务',all.filter(([,d])=>!d.scheduled&&d.frequency?.mode!=='weeklyCount')]];
+    $('#todayStat').textContent='固定 '+fixed.filter(([,d])=>d.done).length+' / '+fixed.length;
+    $('#hToday').innerHTML='<label><input type="checkbox" id="hCollapse"'+(collapse?' checked':'')+'> 折叠今日已完成</label>'+
+      split.map(([title,list])=>{
+        const shown=list.filter(([,d])=>!collapse||!d.done);
+        return section(title,shown.length?shown.map(([h,d])=>{
+          const w=d.frequency?.mode==='weeklyCount'?weekInfo(h,monday(num(today)),today):null;
+          return '<div class="hrow" style="--habit-color:'+h.color+'">'+btn('calendar',esc(h.emoji+' '+h.name),h.id)+
+            (w?'<span>'+w.actual+' / '+d.frequency.target+' 次'+(!w.full?' · 非完整周':'')+
+              (w.unknown?' · '+w.unknown+' 天未知':'')+'</span>':'')+checkButton(h,d,today)+'</div>';
+        }).join(''):'<p class="muted">'+(list.length?'已折叠 '+list.length+' 项':'暂无任务')+'</p>');
+      }).join('');
+  }
+
+  function renderCalendar() {
+    const h=state.habits.find(x=>x.id===calendar);
+    $('#hCalendar').hidden=!h;
+    if (!h) return;
+    const [y,m]=month.split('-').map(Number), first=num(keyOf(y,m,1));
+    const next = m===12?num(keyOf(y+1,1,1)):num(keyOf(y,m+1,1));
+    $('#monthLabel').textContent=y+'年'+m+'月';
+    const cells=Array.from({length:next-first},(_,i)=>{
+      const date=key(first+i),d=dayInfo(h,date,today);
+      return '<button class="day'+(d.done?' done':'')+(date===today?' today':'')+'" type="button" data-h-action="toggle" data-id="'+
+        esc(h.id)+'" data-date="'+date+'" data-status="'+d.status+'" aria-pressed="'+d.done+'" title="'+date+' · '+STATUS[d.status]+'"'+
+        (date>today||d.archived||d.bound!=='manual'?' disabled':'')+'>'+(i+1)+'</button>';
+    }).join('');
+    const s=streaks(h,today);
+    $('#board').innerHTML='<article class="card-panel habit" style="--c:'+h.color+'"><div class="head"><div class="title"><h3>'+
+      esc(h.emoji+' '+h.name)+'</h3><p class="meta">'+esc(ruleText(rule(h,today)))+' · 已确认连续 '+s.current+
+      (s.uncertain?'，更早有未知记录':'')+'</p></div>'+
+      checkButton(h,dayInfo(h,today,today),today)+btn('close-calendar','收起')+'</div>'+
+      '<div class="dow" aria-hidden="true">'+[...'一二三四五六日'].map(w=>'<span>'+w+'</span>').join('')+'</div>'+
+      '<div class="days">'+'<span class="blank"></span>'.repeat(weekday(first))+cells+'</div></article>';
+  }
+
+  function renderManage() {
+    const list=sorted(), known=list.find(h=>h.id===editing);
+    const li=(h,i)=>'<div class="hrow"><b>'+esc(h.emoji+' '+h.name)+'</b><div class="hactions">'+
+      btn('calendar','月历',h.id)+btn('edit','编辑',h.id)+btn('up','上移',h.id,i===0?'disabled':'')+
+      btn('down','下移',h.id,i===list.length-1?'disabled':'')+
+      btn('activity',active(h,today)?'归档':'恢复',h.id)+'</div></div>';
+    let form='';
+    if (known) {
+      const effective=key(monday(num(today))+7), next=key(num(today)+1);
+      const f=rule(known,effective)||known.rules[0], current=rule(known,today),src=source(known,next);
+      form='<form id="hEditForm" data-id="'+esc(known.id)+'"><h3>编辑 '+esc(known.name)+'</h3><div class="hform">'+
+        '<label>名称<input name="name" maxlength="24" required value="'+esc(known.name)+'"></label>'+
+        '<label>图标<input name="emoji" maxlength="24" list="hIcons" required value="'+esc(known.emoji)+'"></label>'+
+        '<datalist id="hIcons">'+ICONS.map(x=>'<option>'+esc(x)+'</option>').join('')+'</datalist>'+
+        '<label>颜色<input name="color" type="color" value="'+known.color+'"></label>'+
+        '<label>频率<select name="mode">'+options(MODES,f.mode)+'</select></label>'+
+        '<label data-h-mode="weeklyCount"'+(f.mode==='weeklyCount'?'':' hidden')+'>每周目标<input name="target" type="number" min="1" max="7" value="'+(f.target||3)+'"></label>'+
+        '<label>来源<select name="source">'+options(SOURCES,src)+'</select></label></div>'+
+        '<div class="hactions" data-h-mode="weekdays"'+(f.mode==='weekdays'?'':' hidden')+' aria-label="指定星期">'+[...'一二三四五六日'].map((w,i)=>'<label><input name="weekdays" type="checkbox" value="'+
+          (i+1)+'"'+(f.weekdays?.includes(i+1)?' checked':'')+'> '+w+'</label>').join('')+'</div>'+
+        '<p>当前频率 '+ruleText(current)+'。频率修改于 '+effective+' 生效，来源修改于 '+next+' 生效。</p>'+
+        '<div class="hactions"><button class="btn" type="submit">保存修改</button>'+btn('close-edit','取消')+'</div>'+
+        '<details><summary>永久删除</summary><p>会移除此习惯及打卡记录，并保留删除标识。</p>'+btn('delete','永久删除',known.id)+'</details></form>';
     }
+    $('#hManage').innerHTML=section('管理习惯',list.map(li).join('')+(list.length?'':'<p>还没有习惯</p>')+form);
   }
 
-  function renderHead() {
-    const total = state.habits.length;
-    const done = state.habits.filter((h) => h.days[todayKey]).length;
-    $('#sub').textContent = today.getFullYear() + '年' + (today.getMonth() + 1) + '月' +
-      today.getDate() + '日 ' + WD[today.getDay()] + ' · 记录每一个小坚持';
-    $('#todayStat').textContent = '今天 ' + done + ' / ' + total;
+  function segmentsHtml(stats) {
+    return stats.segments.length?stats.segments.map(s=>'<p>'+esc(MODES[s.mode])+'（'+s.from+' 起） · 已记录计划达成率 '+rate(s.rate)+
+      '（'+s.done+'/'+s.known+'） · 覆盖率 '+rate(s.coverage)+'（'+s.known+'/'+s.expected+'）</p>').join(''):'<p>当前范围没有可用于计划达成率的到期记录。</p>';
   }
-
-  function habitCard(h) {
-    const y = view.y, m = view.m;
-    const prefix = y + '-' + pad(m) + '-';
-    const monthDone = Object.keys(h.days).filter((k) => k.startsWith(prefix)).length;
-    const cur = currentStreak(h.days, todayKey);
-    const best = longestStreak(h.days);
-    const lead = (new Date(y, m - 1, 1).getDay() + 6) % 7;
-    const dim = new Date(y, m, 0).getDate();
-    const todayNum = dayNum(todayKey);
-    const doneToday = Boolean(h.days[todayKey]);
-
-    let cells = '';
-    for (let i = 0; i < lead; i++) cells += '<span class="blank"></span>';
-    for (let d = 1; d <= dim; d++) {
-      const key = prefix + pad(d);
-      const done = Boolean(h.days[key]);
-      const isToday = key === todayKey;
-      const future = dayNum(key) > todayNum;
-      cells += '<button type="button" class="day' + (done ? ' done' : '') +
-        (isToday ? ' today' : '') + '" data-date="' + key +
-        '" aria-pressed="' + done + '" aria-label="' + key + ' ' + (done ? '已打卡' : '未打卡') +
-        '"' + (future ? ' disabled' : '') + '>' + d + '</button>';
-    }
-
-    return '<article class="card-panel habit" data-id="' + esc(h.id) + '" style="--c:' + h.color + '">' +
-      '<div class="head">' +
-        '<span class="badge" aria-hidden="true">' + esc(h.emoji) + '</span>' +
-        '<div class="title"><h3>' + esc(h.name) + '</h3>' +
-          '<p class="meta">本月 ' + monthDone + ' 天 · 连续 ' + cur + ' 天 · 最长 ' + best + ' 天</p></div>' +
-        '<button type="button" class="check' + (doneToday ? ' on' : '') +
-          '" data-act="check" title="切换今天的打卡状态">' + (doneToday ? '✓ 已打' : '打卡') + '</button>' +
-        '<button type="button" class="del" data-act="del" aria-label="删除这个习惯">✕</button>' +
-      '</div>' +
-      '<div class="dow" aria-hidden="true">' +
-        ['一', '二', '三', '四', '五', '六', '日'].map((w) => '<span>' + w + '</span>').join('') +
-      '</div>' +
-      '<div class="days">' + cells + '</div>' +
-    '</article>';
+  function trendPeriods() {
+    return Array.from({length:6},(_,i)=>{
+      if (trendMode==='week') { const start=monday(num(today))-(5-i)*7;return [key(start),key(start+6)]; }
+      const start=new Date(Number(today.slice(0,4)),Number(today.slice(5,7))-1-(5-i),1);
+      const end=new Date(start.getFullYear(),start.getMonth()+1,0);
+      return [toKey(start),toKey(end)];
+    });
   }
-
-  function renderBoard() {
-    $('#monthLabel').textContent = view.y + '年' + view.m + '月';
-    const board = $('#board');
-    const has = state.habits.length > 0;
-    $('#empty').hidden = has;
-    board.innerHTML = has ? state.habits.map(habitCard).join('') : '';
+  function renderStats() {
+    const list=sorted(), h=list.find(x=>x.id===statId)||list[0];
+    if (h) statId=h.id;
+    const labels=Object.fromEntries(list.map(x=>[x.id,x.name]));
+    const chooser=h?'<div class="hform"><label>习惯<select id="hStatId">'+options(labels,statId)+'</select></label>'+
+      '<label>最近天数<select id="hWindow">'+options({7:'7 天',30:'30 天',90:'90 天'},windowDays)+'</select></label>'+
+      '<label>趋势<select id="hTrend">'+options({week:'按周',month:'按月'},trendMode)+'</select></label></div>':'<p>先添加习惯后查看统计。</p>';
+    const summary=h?habitStats(h,key(num(today)-windowDays+1),today,today):null;
+    const run=h?streaks(h,today):null;
+    const units={daily:'计划日',weekdays:'计划次数',weeklyCount:'自然周'};
+    const legacy=h?Object.entries(h.days).filter(([d,x])=>d<h.coverageFrom&&x.done).map(([d])=>num(d)).sort((a,b)=>a-b):[];
+    let oldBest=0, oldRun=0, last=null;
+    for (const d of legacy) { oldRun=last===d-1?oldRun+1:1;oldBest=Math.max(oldBest,oldRun);last=d; }
+    const heatHabit=heatScope==='single'?h:null;
+    const heat=heatDays(heatYear);
+    const cells=heat.dates.map(date=>{
+      const items=heatHabit?[heatHabit]:list;
+      const details=items.map(x=>dayInfo(x,date,today));
+      const count=details.filter(x=>x.done).length;
+      const status=heatHabit?details[0].status:date>today?'upcoming':count?'completed':'unscheduled';
+      const description=date+' · '+(heatHabit?STATUS[status]:count+' 项有完成记录');
+      return '<button type="button" data-h-action="heat" data-id="'+date+'" data-status="'+status+'" title="'+description+
+        '" aria-label="'+description+'">'+(!heatHabit&&count?count:'')+'</button>';
+    }).join('');
+    const selection=heatSelection?'<p>'+heatSelection+' · '+(heatHabit?STATUS[dayInfo(heatHabit,heatSelection,today).status]:
+      (list.filter(x=>dayInfo(x,heatSelection,today).done).map(x=>esc(x.name)).join('、')||'没有已记录的完成'))+'</p>':'';
+    $('#hStats').innerHTML=section('记录统计',chooser+(summary?'<p>实际完成 '+summary.actual+' 天 · 已确认连续 '+run.current+' '+units[run.mode]+
+      ' · 同单位最长 '+run.longest[run.mode]+(run.uncertain?' · 更早有未知记录':'')+'</p>'+segmentsHtml(summary)+
+      (legacy.length?'<p>旧覆盖期前保留 '+legacy.length+' 个完成日期，旧版最长连续 '+oldBest+' 天。</p>':'')+
+      '<p class="muted">达成率以已记录的计划为依据。弹性周按周日归属，完成日期按实际发生日归属。</p>'+
+      '<details id="hTrendDetails"><summary>周月趋势</summary><table class="htrend"><thead><tr><th>区间</th><th>完成记录及达成率</th></tr></thead><tbody>'+
+      trendPeriods().map(([from,to])=>{const s=habitStats(h,from,to,today);return '<tr><td>'+from+' 至 '+to+'</td><td>完成 '+s.actual+
+        ' 天'+segmentsHtml(s)+'</td></tr>';}).join('')+'</tbody></table></details>':''))+
+      section('年度热力图','<div class="hactions">'+btn('previous-year','上一年')+'<b>'+heatYear+'</b>'+btn('next-year','下一年')+
+      '<label>范围 <select class="hselect" id="hHeatScope">'+options(h?{all:'全部实际完成数',single:'当前习惯'}:{all:'全部实际完成数'},heatScope)+'</select></label></div>'+
+      '<p class="muted">点日期查看记录。单习惯：实色完成，橙框到期，虚框未知，灰色非计划，浅色归档，空格未到期。</p>'+
+      '<div class="hheat" tabindex="0" aria-label="'+heatYear+' 年完成记录">'+ '<span></span>'.repeat(heat.lead)+cells+'</div>'+selection);
   }
 
   function render() {
-    renderHead();
-    renderBoard();
+    const newDay=nowDay();
+    if (today!==newDay) {
+      if (month===today.slice(0,7)) month=newDay.slice(0,7);
+      today=newDay;
+    }
+    $('#sub').textContent=today;
+    for (const b of document.querySelectorAll('[data-h-view]')) b.setAttribute('aria-pressed',String(b.dataset.hView===page));
+    $('#hToday').hidden=page!=='today'; $('#hStats').hidden=page!=='stats'; $('#hManage').hidden=page!=='manage';
+    $('#hAdd').hidden=page==='stats'; $('#empty').hidden=state.habits.length>0;
+    if (page==='today') renderToday();
+    if (page==='stats') {
+      const trendOpen=$('#hTrendDetails')?.open;
+      const left=$('.hheat')?.scrollLeft;
+      renderStats();
+      if (trendOpen && $('#hTrendDetails')) $('#hTrendDetails').open=true;
+      if (left) $('.hheat').scrollLeft=left;
+    }
+    if (page==='manage') renderManage();
+    renderCalendar();
   }
 
-  function addHabit(name, emoji, color) {
-    name = String(name || '').trim().slice(0, 24);
-    if (!name) return;
-    state.habits.push({
-      id: uid(),
-      name: name,
-      emoji: emoji || '🌱',
-      color: color || PALETTE[state.habits.length % PALETTE.length],
-      days: {},
-      updatedAt: Date.now(),
-    });
-    save();
-    render();
+  function scheduleDay() {
+    clearTimeout(timer);
+    const d=new Date();
+    const next=new Date(d.getFullYear(),d.getMonth(),d.getDate()+1);
+    timer=setTimeout(()=>{ refresh();scheduleDay(); },next.getTime()-d.getTime()+20);
   }
-
-  function toggleDay(id, date) {
-    const h = state.habits.find((x) => x.id === id);
-    if (!h || dayNum(date) > dayNum(todayKey)) return;
-    if (h.days[date]) delete h.days[date];
-    else h.days[date] = 1;
-    h.updatedAt = Date.now();
-    save();
-    render();
-  }
-
-  function removeHabit(id) {
-    const h = state.habits.find((x) => x.id === id);
-    if (!h) return;
-    if (!confirm('删除「' + h.name + '」？它的打卡记录也会一起删除。')) return;
-    state.habits = state.habits.filter((x) => x.id !== id);
-    save();
-    render();
-  }
-
-  function renderSwatches() {
-    $('#swatches').innerHTML = PALETTE.map((c) =>
-      '<button type="button" class="swatch" style="--sw:' + c + '" data-color="' + c +
-      '" aria-pressed="' + (c === pickedColor) + '" aria-label="颜色 ' + c + '"></button>'
-    ).join('');
-  }
-
-  $('#addForm').addEventListener('submit', (e) => {
-    e.preventDefault();
-    const input = $('#name');
-    if (!input.value.trim()) return;
-    addHabit(input.value, $('#emoji').value, pickedColor);
-    input.value = '';
-    input.focus();
-  });
-
-  $('#swatches').addEventListener('click', (e) => {
-    const b = e.target.closest('.swatch');
-    if (!b) return;
-    pickedColor = b.dataset.color;
-    renderSwatches();
-  });
-
-  $('#board').addEventListener('click', (e) => {
-    const card = e.target.closest('.habit');
-    if (!card) return;
-    const id = card.dataset.id;
-    const day = e.target.closest('.day');
-    if (day) { toggleDay(id, day.dataset.date); return; }
-    const act = e.target.closest('[data-act]');
-    if (!act) return;
-    if (act.dataset.act === 'check') toggleDay(id, todayKey);
-    if (act.dataset.act === 'del') removeHabit(id);
-  });
-
-  $('#chips').innerHTML = SUGGEST.map((s) =>
-    '<button type="button" class="chip" data-name="' + s[1] + '">' + s[0] + ' ' + s[1] + '</button>'
-  ).join('');
-  $('#chips').addEventListener('click', (e) => {
-    const c = e.target.closest('.chip');
-    if (!c) return;
-    addHabit(c.dataset.name, c.textContent.trim().split(' ')[0], PALETTE[state.habits.length % PALETTE.length]);
-  });
-
-  $('#prev').addEventListener('click', () => {
-    view.m -= 1;
-    if (view.m < 1) { view.m = 12; view.y -= 1; }
-    renderBoard();
-  });
-  $('#next').addEventListener('click', () => {
-    view.m += 1;
-    if (view.m > 12) { view.m = 1; view.y += 1; }
-    renderBoard();
-  });
-  $('#todayBtn').addEventListener('click', () => {
-    view.y = today.getFullYear();
-    view.m = today.getMonth() + 1;
-    renderBoard();
-  });
-
-  $('#exportBtn').addEventListener('click', () => {
-    const payload = { app: 'habit-calendar', version: 1, exportedAt: new Date().toISOString(), habits: state.habits };
-    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = '习惯打卡备份-' + todayKey + '.json';
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-  });
-
-  $('#importFile').addEventListener('change', async (e) => {
-    const file = e.target.files && e.target.files[0];
-    e.target.value = '';
-    if (!file) return;
-    try {
-      const data = JSON.parse(await file.text());
-      const list = Array.isArray(data) ? data : (data && data.habits);
-      if (!Array.isArray(list)) throw new Error('文件里没有找到习惯列表');
-      const habits = list.filter((h) => h && typeof h.name === 'string').map(normalizeHabit);
-      if (!confirm('导入 ' + habits.length + ' 个习惯，会覆盖当前的 ' + state.habits.length + ' 个，继续吗？')) return;
-      state = { habits: habits };
-      save();
+  function refresh() {
+    if (!$('#tab-habits').hidden) {
+      if (page==='manage' && $('#hEditForm')?.contains(document.activeElement)) return;
       render();
-    } catch (err) {
-      alert('导入失败：' + err.message);
+    }
+  }
+
+  $('#hManage').addEventListener('submit',e=>{
+    if (e.target.id!=='hEditForm') return;
+    e.preventDefault();
+    const f=new FormData(e.target),id=e.target.dataset.id,date=nowDay();
+    const frequency={ from:key(monday(num(date))+7),mode:f.get('mode') };
+    if (frequency.mode==='weeklyCount') frequency.target=Number(f.get('target'));
+    if (frequency.mode==='weekdays') frequency.weekdays=f.getAll('weekdays').map(Number).sort((a,b)=>a-b);
+    if (!ruleOK(frequency)) { warn('请选择有效频率。指定星期至少选一天，每周次数为 1–7。');return; }
+    const bound={ from:key(num(date)+1),source:f.get('source') };
+    if (update(id,h=>({ ...h,name:String(f.get('name')).trim(),emoji:String(f.get('emoji')).trim(),color:f.get('color'),
+      rules:replaceAt(h.rules,frequency,sameRule),
+      sourceHistory:replaceAt(h.sourceHistory,bound,(a,b)=>a.source===b.source),
+    }))) { editing='';render(); }
+  });
+
+  $('#tab-habits').addEventListener('click',e=>{
+    const v=e.target.closest('[data-h-view]');
+    if (v) { page=v.dataset.hView;calendar='';render();return; }
+    const b=e.target.closest('[data-h-action]');if(!b||b.disabled)return;
+    const id=b.dataset.id, action=b.dataset.hAction, date=nowDay();
+    const h=state.habits.find(h=>h.id===id);
+    if (action==='calendar') { calendar=id;month=date.slice(0,7);render();return; }
+    if (action==='close-calendar') { calendar='';render();return; }
+    if (action==='heat') { heatSelection=id;render();$('.hheat [data-id="'+id+'"]')?.focus({preventScroll:true});return; }
+    if (action==='previous-year'||action==='next-year') { heatYear+=action==='previous-year'?-1:1;heatSelection='';render();return; }
+    if (action==='edit') { editing=id;render();return; }
+    if (action==='close-edit') { editing='';render();return; }
+    if (!h) return;
+    if (action==='toggle') { if (toggle(id,b.dataset.date)) {
+      [...document.querySelectorAll('[data-h-action="toggle"]')].find(el=>el.dataset.id===id&&el.dataset.date===b.dataset.date&&
+        el.closest('#board')===b.closest('#board'))?.focus({preventScroll:true});
+      } return; }
+    if (action==='activity') update(id,x=>({ ...x,activityHistory:replaceAt(x.activityHistory,{ from:date,active:!active(x,date) },(a,b)=>a.active===b.active) }));
+    if (action==='up'||action==='down') {
+      const all=sorted(),i=all.indexOf(h),j=i+(action==='up'?-1:1);
+      if (!all[j]) return;
+      [all[i],all[j]]=[all[j],all[i]];
+      commit(a=>({ ...a,habits:all.map((x,index)=>x.order===index?x:{ ...x,order:index,revision:x.revision+1,updatedAt:Date.now() }) }));
+    }
+    if (action==='delete' && confirm('永久删除「'+h.name+'」及其打卡记录？') && confirm('再次确认永久删除？此操作会留下删除标识。')) {
+      commit(a=>({ ...a,habits:a.habits.filter(x=>x.id!==id),deletedHabits:[...a.deletedHabits,{id,at:Date.now()}] }));
     }
   });
+  $('#tab-habits').addEventListener('change',e=>{
+    const v=e.target;
+    if (v.form?.id==='hEditForm' && v.name==='mode') {
+      for (const block of v.form.querySelectorAll('[data-h-mode]')) block.hidden=block.dataset.hMode!==v.value;
+      return;
+    }
+    switch(v.id) {
+      case 'hCollapse':collapse=v.checked;uiPrefs.set('habitDone',collapse);break;
+      case 'hStatId':statId=v.value;heatSelection='';break;
+      case 'hWindow':windowDays=Number(v.value);break;
+      case 'hTrend':trendMode=v.value;break;
+      case 'hHeatScope':heatScope=v.value;heatSelection='';break;
+      default:return;
+    }
+    render();$('#'+v.id)?.focus({preventScroll:true});
+  });
 
-  renderSwatches();
-  render();
+  function swatches() {
+    $('#swatches').innerHTML=PALETTE.map(c=>'<button class="swatch" type="button" data-color="'+c+'" style="--sw:'+c+
+      '" aria-pressed="'+(c===pickedColor)+'" aria-label="颜色 '+c+'"></button>').join('');
+  }
+  $('#swatches').addEventListener('click',e=>{ const b=e.target.closest('[data-color]');if(b){pickedColor=b.dataset.color;swatches();} });
+  $('#addForm').addEventListener('submit',e=>{e.preventDefault();if(add($('#name').value,$('#emoji').value,pickedColor))$('#name').value='';});
+  $('#chips').innerHTML=SUGGEST.map(([icon,name])=>'<button class="chip" data-emoji="'+icon+'" data-name="'+name+'" type="button">'+icon+' '+name+'</button>').join('');
+  $('#chips').addEventListener('click',e=>{ const b=e.target.closest('.chip');if(b)add(b.dataset.name,b.dataset.emoji,PALETTE[state.habits.length%PALETTE.length]); });
+  function shift(n) { const y=Number(month.slice(0,4)),m=Number(month.slice(5,7));month=toKey(new Date(y,m-1+n,1)).slice(0,7);renderCalendar(); }
+  $('#prev').addEventListener('click',()=>shift(-1));$('#next').addEventListener('click',()=>shift(1));
+  $('#todayBtn').addEventListener('click',()=>{month=nowDay().slice(0,7);renderCalendar();});
+  $('#exportBtn').addEventListener('click',()=>{
+    try {check(revision);download({ app:'habit-calendar',backupFormatVersion:2,exportedAt:new Date().toISOString(),habitArchive:state },
+      '习惯打卡备份-'+nowDay()+'.json');} catch(err){warn(err.message);}
+  });
+  $('#habitRaw').addEventListener('click',()=>{if(damaged)download(damaged.raw,damaged.key+'-原件.json',true);});
+  document.addEventListener('visibilitychange',()=>{if(!document.hidden){refresh();scheduleDay();}});
+  window.addEventListener('pageshow',()=>{refresh();scheduleDay();});
+  window.addEventListener('storage',e=>{
+    if(e.key===KEY||e.key===null) {
+      if(e.newValue!==revision)warn('另一个页面已更新习惯存档。请刷新后编辑。');
+    }
+  });
+  load();swatches();render();scheduleDay();
+
+  return { key:KEY, validate,migrate,merge,check,checkVersion,install,protect,download,refresh,nowDay,empty, dayInfo,weekInfo,habitStats,streaks,heatDays,
+    monday,num,dateKey:key,replaceAt,archive:()=>state,revision:()=>revision,damage:()=>damaged,
+    locked:()=>blocked,notify:warn,recoverable:()=>Boolean(damaged&&!future),connectTraining(fn){training=fn;refresh();} };
 })();
 </script>
 
@@ -917,6 +1315,7 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
       });
       document.getElementById('tab-habits').hidden = name !== 'habits';
       document.getElementById('tab-train').hidden = name !== 'train';
+      if (name === 'habits') habitApp.refresh();
     });
   });
 
@@ -925,7 +1324,6 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
   /* ---- 常量 ---- */
   const LEGACY_TKEY = 'gym-log-v1';
   const TKEY = 'gym-log-v4';
-  const HKEY = 'habit-calendar-v1';
   const EXPORT_KEY = 'gym-last-export';
   const SNOOZE_KEY = 'gym-backup-snooze';
   const WEEK_MS = 7 * 86400000;
@@ -2017,7 +2415,9 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
     } catch (err) {
       trainingSaveFailed = true;
       warnTraining(err.message || '训练记录无法保存，请检查本机存储。');
+      return;
     }
+    habitApp.refresh();
   }
 
   /* 输入类操作防抖写盘：每次击键都序列化整个存档会卡主线程 */
@@ -2830,6 +3230,9 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
     const panel = $('#tDay');
     const openFeedback = panel.dataset.date === selKey
       ? [...panel.querySelectorAll('.feedback-card[open]')].map((card) => card.dataset.phase) : [];
+    // H18B：部位分析属于非核心内容，折叠状态随偏好走；同一天内以当前 DOM 状态为准，避免输入时回弹。
+    const analysisOpen = panel.dataset.date === selKey
+      ? Boolean(panel.querySelector('[data-day-analysis]')?.open) : uiPrefs.get('tDayAnalysis');
     panel.dataset.date = selKey;
     const parts = selKey.split('-').map(Number);
     const dt = new Date(parts[0], parts[1] - 1, parts[2]);
@@ -2949,8 +3352,10 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
       '</div>' +
       '</div>' +
       '<div class="daysum">' + daySumText(s) + '</div>' +
-      (partList ? '<div class="bodybox"><h4>这次练到 · 原一级部位</h4>' + bodySvg(sessionFill(s)) +
-        '<div class="rgrid">' + partList + '</div><div id="dayMuscleDetail" class="muscle-summary"></div></div>' : '') +
+      (partList ? '<details class="dayanalysis" data-day-analysis' + (analysisOpen ? ' open' : '') + '>' +
+        '<summary>部位分析（这次练到）</summary>' +
+        '<div class="bodybox"><h4>这次练到 · 原一级部位</h4>' + bodySvg(sessionFill(s)) +
+        '<div class="rgrid">' + partList + '</div><div id="dayMuscleDetail" class="muscle-summary"></div></div></details>' : '') +
       '<div id="feedbackSummary">' + feedbackSummary(s) + '</div>' +
       (footBtns.length ? '<div class="dayfoot">' + footBtns.join('') + '</div>' : '');
   }
@@ -5670,6 +6075,7 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
     renderDay();
     renderWeek();
     renderRecovery();
+    updateJump();
   }
 
   /* ---- 事件 ---- */
@@ -6115,6 +6521,7 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
   });
 
   $('#tDay').addEventListener('toggle', (e) => {
+    if (e.target.matches('[data-day-analysis]')) { uiPrefs.set('tDayAnalysis', e.target.open); return; }
     if (!e.target.matches('[data-other-muscles][open]')) return;
     const template = e.target.querySelector('template');
     if (template) template.replaceWith(template.content);
@@ -6191,6 +6598,7 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
     if (e.key === 'Escape') {
       $('#tModal').hidden = true;
       $('#impModal').hidden = true;
+      pending = null;
       $('#tplModal').hidden = true;
       $('#planModal').hidden = true;
       closeTplEdit();
@@ -6200,16 +6608,20 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
 
   $('#tExport').addEventListener('click', () => {
     flushPersist();
-    try { checkTrainingWrite(); } catch (err) { warnTraining(err.message); return; }
-    let habits = null;
     try {
-      const raw = JSON.parse(localStorage.getItem(HKEY) || 'null');
-      if (raw && Array.isArray(raw.habits)) habits = raw.habits;
-    } catch (err) { habits = null; }
+      checkTrainingWrite();
+      if (trainingSaveFailed) throw new Error('请先成功保存训练编辑再导出');
+      habitApp.check(habitApp.revision());
+    } catch (err) {
+      if ($('#tab-train').hidden) habitApp.notify(err.message);
+      else warnTraining(err.message);
+      return;
+    }
     const data = {
       app: 'habit-calendar',
+      backupFormatVersion: 2,
       exportedAt: new Date().toISOString(),
-      habits: habits,
+      habitArchive: habitApp.archive(),
       training: state,
     };
     const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
@@ -6316,22 +6728,15 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
     return { sessions: sessions, exercises: exercises };
   }
 
+  const HKEY = habitApp.key;
   let pending = null;
   let importReading = false;
   let importWriting = false;
 
-  function readHabits() {
-    try {
-      const raw = JSON.parse(localStorage.getItem(HKEY) || 'null');
-      return raw && Array.isArray(raw.habits) ? raw.habits : [];
-    } catch (err) {
-      return [];
-    }
-  }
-
   function backupNeeded() {
     try {
-      const hasData = Object.keys(state.sessions).length > 0 || readHabits().length > 0;
+      const habits = habitApp.archive();
+      const hasData = Object.keys(state.sessions).length > 0 || habits.habits.length > 0 || habits.deletedHabits.length > 0;
       if (!hasData) return false;
       const now = Date.now();
       const snooze = Number(localStorage.getItem(SNOOZE_KEY) || 0);
@@ -6347,24 +6752,6 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
     const el = $('#backupTip');
     if (!el) return;
     el.hidden = !backupNeeded();
-  }
-
-  function mergeHabits(a, b) {
-    const map = new Map();
-    const put = (h) => {
-      if (!h || typeof h.name !== 'string') return;
-      const id = typeof h.id === 'string' && h.id ? h.id : 'x' + Math.random().toString(36).slice(2);
-      const cur = map.get(id);
-      if (!cur) { map.set(id, Object.assign({}, h, { id: id })); return; }
-      const newer = (Number(h.updatedAt) || 0) >= (Number(cur.updatedAt) || 0) ? h : cur;
-      map.set(id, Object.assign({}, newer, {
-        id: id,
-        days: Object.assign({}, cur.days || {}, h.days || {}),
-      }));
-    };
-    (a || []).forEach(put);
-    (b || []).forEach(put);
-    return Array.from(map.values());
   }
 
   function appendTraining(local, d) {
@@ -6463,12 +6850,11 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
     return out;
   }
 
-  function prepareImport(d) {
+  function prepareTrainingImport(d) {
     const issues = trainingIssues();
     const converted = isChatGptExport(d);
     const originalExternalCount = converted ? d.sessions.length : 0;
     if (converted) d = { training: convertChatGpt(d, issues) };
-    if (!isRecord(d) || (!own(d, 'training') && !own(d, 'habits'))) throw new Error('不是这个应用支持的备份');
     const out = { issues, converted };
     if (d.training !== undefined && d.training !== null) {
       validateTraining(d.training);
@@ -6493,19 +6879,38 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
         throw new Error('备份含异常训练数据，没有可恢复的记录');
       }
     }
-    if (d.habits !== undefined && d.habits !== null) {
-      if (!Array.isArray(d.habits) || d.habits.some((h) => !isRecord(h) || typeof h.name !== 'string' ||
-        (h.days != null && !isRecord(h.days)) || (h.color != null && typeof h.color !== 'string'))) {
-        throw new Error('习惯备份结构无效');
-      }
-      out.habits = d.habits;
-    }
-    if (!out.training && !out.habits) throw new Error('备份没有可导入的数据');
     return out;
   }
 
-  function recoveryArchive(raw) {
-    const root = TKEY + '-quarantine';
+  function prepareImport(d) {
+    if (Array.isArray(d)) d = { habits:d };
+    if (!isRecord(d)) throw new Error('不是这个应用支持的备份');
+    if (own(d,'backupFormatVersion') && d.backupFormatVersion !== 2) throw new Error('不支持此备份格式版本');
+    const archive = own(d,'habitSchemaVersion') ? d : d.habitArchive;
+    const legacy = !own(d,'habitSchemaVersion') && own(d,'habits') && d.habits !== null;
+    const habitScope = own(d,'habitArchive') || own(d,'habitSchemaVersion') || legacy;
+    const trainingScope = isChatGptExport(d) || (own(d,'training') && d.training !== null);
+    if (!habitScope && !trainingScope) throw new Error('备份没有可导入的数据');
+    let out = { issues:trainingIssues() };
+    let trainingError = '', habitError = '', habits = null;
+    if (trainingScope) {
+      try { out = prepareTrainingImport(d); }
+      catch(err) { trainingError = err.message; }
+    }
+    if (habitScope) {
+      try {
+        if (own(d,'habitArchive') && legacy) throw new Error('文件同时包含两份习惯数据');
+        habits = own(d,'habitArchive') || own(d,'habitSchemaVersion') ? habitApp.validate(archive) : habitApp.migrate(d);
+      } catch(err) { habitError = err.message; }
+    }
+    if (!out.training && !habits) throw new Error([trainingError,habitError].filter(Boolean).join('；') || '备份没有可导入的数据');
+    if (out.training && habitError) out.partial = true;
+    return { ...out, habits, habitScope, trainingScope, trainingError, habitError,
+      imperfect:Boolean(out.partial || trainingError || habitError) };
+  }
+
+  function recoveryArchive(raw, storageKey = TKEY) {
+    const root = storageKey + '-quarantine';
     for (let i = 0; ; i++) {
       const key = i === 0 ? root : root + '-' + i;
       const value = localStorage.getItem(key);
@@ -6544,162 +6949,228 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
     return true;
   }
 
+  function checkImportVersions(d) {
+    if (d.trainingScope) {
+      checkTrainingRevision();
+      if (d.previewRevision !== trainingRaw || d.previewGeneration !== trainingSaveGeneration) {
+        throw new Error('训练存档在预览后已更新，请重新选择备份文件');
+      }
+    }
+    if (d.habitScope) habitApp.checkVersion(d.previewHabit);
+  }
+
   async function applyImport(d, merge) {
     importWriting = true;
     try {
-      if (!merge && d.partial) throw new Error('含异常数据的备份只允许合并有效部分');
-      const recovering = Boolean(d.training && trainingReadError && damagedTraining && !merge && !d.partial);
-      if (d.partial) {
-        if (!checkPartialImport(d)) return;
-      } else if (d.training) {
-        if (recovering) checkTrainingRevision();
-        else checkTrainingWrite();
+      if (!merge && d.imperfect) throw new Error('含异常数据的备份只允许合并有效部分');
+      const doTraining = d.training && (!merge || d.trainCanMerge);
+      const doHabits = d.habits && (!merge || d.habitCanMerge);
+      const recovering = Boolean(doTraining && trainingReadError && damagedTraining && !merge);
+      const habitRecovery = Boolean(doHabits && habitApp.locked() && !merge);
+      checkImportVersions(d);
+      if (doTraining) {
+        if (d.partial) { if (!checkPartialImport(d)) return; }
+        else if (!recovering) checkTrainingWrite();
       }
-      const empty = d.training && !Object.keys(d.training.sessions).length;
-      if (recovering || (!merge && empty)) {
-        const prompt = recovering ? (empty ? '此备份没有训练日记录。' : '') + affectedTrainingText() +
-          '确认从备份恢复？损坏原件会先另存。'
-          : '备份没有可替换的训练日记录。' + affectedTrainingText() + '确认清空这些记录？';
+      if (doHabits) habitApp.check(d.previewHabit,habitRecovery);
+      const empty = doTraining && !Object.keys(d.training.sessions).length;
+      // 保持旧版空训练确认语义，同时要求习惯覆盖得到明确确认。
+      if (!merge && (recovering || empty || doHabits)) {
+        let prompt = '';
+        if (recovering) prompt += (empty ? '此备份没有训练日记录。' : '') + affectedTrainingText() + '确认从备份恢复？损坏原件会先另存。';
+        else if (empty) prompt += '备份没有可替换的训练日记录。' + affectedTrainingText() + '确认清空这些记录？';
+        if (doHabits) prompt += '确认覆盖本机 ' + habitApp.archive().habits.length + ' 项习惯及删除标识？' +
+          (habitRecovery ? '恢复前会另存损坏习惯原件。' : '');
         if (!confirm(prompt)) return;
-        // 原生确认框会阻塞当前页面。让同源其他标签的存储变更先到达，再核对版本。
-        await new Promise((resolve) => setTimeout(resolve, 0));
+        // 让同源其他标签的存储变更在确认结束后可见，再核对两个版本。
+        await new Promise((resolve) => setTimeout(resolve,0));
       }
-      if (d.training) checkTrainingRevision();
+      // 合并会按删除标识移除本机习惯时，写入前再确认一次；取消则整次导入零写入。
+      const removals = merge && doHabits ? (d.habitRemoved || []) : [];
+      if (removals.length) {
+        const total = removals.reduce((n,h)=>n+h.days,0);
+        const list = removals.slice(0,5).map(h=>h.name+'（'+h.days+' 条）').join('、')+
+          (removals.length>5?' 等':'');
+        if (!confirm('合并将永久移除本机 '+removals.length+' 项习惯（共 '+total+' 条完成记录）：'+list+'。确认继续？')) {
+          showToast('已取消合并，习惯与训练存档均未写入');
+          return;
+        }
+        // 原生确认框会阻塞页面，让其他标签的存储变更先到达，再重新核对两个存档版本。
+        await new Promise((resolve) => setTimeout(resolve,0));
+      }
+      checkImportVersions(d);
+      if (doTraining && d.partial && !checkPartialImport(d)) return;
       const writes = [];
-      const archive = recovering ? recoveryArchive(damagedTraining.raw) : null;
-      if (archive?.write) writes.push([archive.key, damagedTraining.raw]);
-      let nextTrainingRaw;
-      if (d.training) {
+      const preserve = (damage, storageKey) => {
+        if (!damage) return null;
+        const archive = recoveryArchive(damage.raw,storageKey);
+        if (archive.write) writes.push({ key:archive.key,value:damage.raw,quarantine:true,domain:storageKey });
+        return { key:archive.key,raw:damage.raw };
+      };
+      const trainingOriginal = recovering ? preserve(damagedTraining,TKEY) : null;
+      const habitOriginal = habitRecovery ? preserve(habitApp.damage(),HKEY) : null;
+      let nextTrainingRaw, nextHabitBytes, nextHabit;
+      if (doTraining) {
         let local = state;
         if (merge && !d.partial && persistTimer && state.sessions[selKey]) {
-          const edited = { ...state.sessions[selKey], updatedAt: Date.now() };
-          local = { ...state, sessions: { ...state.sessions, [selKey]: edited } };
+          const edited = { ...state.sessions[selKey], updatedAt:Date.now() };
+          local = { ...state, sessions:{ ...state.sessions,[selKey]:edited } };
         }
-        const out = merge ? mergeTraining(local, d) : d.training;
+        const out = merge ? mergeTraining(local,d) : d.training;
         if (out) {
           nextTrainingRaw = JSON.stringify(out);
-          writes.push([TKEY, nextTrainingRaw]);
+          writes.push({ key:TKEY,value:nextTrainingRaw,original:trainingOriginal,domain:TKEY });
         }
       }
-      if (d.habits && (!d.partial || d.habits.length)) {
-        const list = merge ? mergeHabits(readHabits(), d.habits) : d.habits;
-        const nextHabits = JSON.stringify({ habits: list });
-        if (!d.partial || nextHabits !== localStorage.getItem(HKEY)) writes.push([HKEY, nextHabits]);
+      if (doHabits) {
+        nextHabit = merge ? d.habitMerged.archive : d.habits;
+        nextHabitBytes = JSON.stringify(nextHabit);
+        if (!merge || nextHabitBytes !== d.previewHabit) {
+          writes.push({ key:HKEY,value:nextHabitBytes,original:habitOriginal,domain:HKEY });
+        }
       }
-      if (!writes.length) { showToast('没有可追加的记录，训练存档未更新'); return; }
-      const before = writes.map(([key]) => localStorage.getItem(key));
-      if (d.partial && !checkPartialImport(d)) return;
-      let written = 0;
+      if (!writes.length) { showToast('没有可更新的记录'); return; }
+      checkImportVersions(d);
+      const before = writes.map((entry)=>localStorage.getItem(entry.key));
+      const written = [];
       try {
-        for (const [key, value] of writes) {
-          if (archive?.write && key === archive.key && localStorage.getItem(key) !== null) {
-            throw new Error('隔离备份已在另一个页面写入，请刷新后再操作');
-          }
-          if (key === TKEY) {
-            if (recovering && localStorage.getItem(archive.key) !== damagedTraining.raw) {
-              throw new Error('无法确认损坏原件已完整保留，恢复已停止');
-            }
-            checkTrainingRevision();
-          }
-          localStorage.setItem(key, value);
-          written += 1;
+        for (const [i,entry] of writes.entries()) {
+          const { key,value,quarantine,original } = entry;
+          if (quarantine && localStorage.getItem(key)!==null) throw new Error('隔离备份已在另一个页面写入，请重新预览');
+          if (original && localStorage.getItem(original.key)!==original.raw) throw new Error('无法确认损坏原件已完整保留');
+          if (key===TKEY) checkTrainingRevision();
+          if (key===HKEY) habitApp.check(d.previewHabit,habitRecovery);
+          localStorage.setItem(key,value);
+          written.push(i);
         }
-      } catch (err) {
-        try {
-          for (let i = written - 1; i >= 0; i--) {
-            const [key, value] = writes[i];
-            if (localStorage.getItem(key) !== value) continue;
-            if (before[i] === null) localStorage.removeItem(key);
-            else localStorage.setItem(key, before[i]);
-          }
-        } catch (rollbackError) {
-          trainingReadError = '浏览器拒绝恢复导入前的存档，已暂停训练写入。';
+      } catch(err) {
+        const failed = new Set();
+        for (const i of written.reverse()) {
+          const { key,value,domain } = writes[i];
+          try {
+            if (localStorage.getItem(key)!==value) continue;
+            if (before[i]===null) localStorage.removeItem(key);
+            else localStorage.setItem(key,before[i]);
+          } catch { failed.add(domain); }
+        }
+        if (failed.has(TKEY)) {
+          trainingReadError = '浏览器拒绝恢复导入前的训练存档，已暂停训练写入。';
           warnTraining(trainingReadError);
-          throw new Error(err.message + '。' + trainingReadError);
         }
+        if (failed.has(HKEY)) habitApp.protect('浏览器拒绝恢复导入前的习惯存档，已暂停习惯写入。');
+        if (failed.size) throw new Error(err.message+'。部分回滚失败，相关存档已暂停写入。');
         throw err;
       }
-      if (nextTrainingRaw !== undefined) {
+      if (writes.some((w)=>w.key===HKEY)) habitApp.install(nextHabitBytes,nextHabit);
+      if (nextTrainingRaw!==undefined) {
         clearTimeout(persistTimer);
-        persistTimer = 0;
-        trainingRaw = nextTrainingRaw;
-        trainingSaveGeneration += 1;
+        persistTimer=0;
+        trainingRaw=nextTrainingRaw;
+        trainingSaveGeneration++;
         writePainDraft(null);
-      }
-      location.reload();
-    } catch (err) {
-      alert('导入失败：' + err.message);
+        location.reload();
+      } else habitApp.refresh();
+    } catch(err) {
+      alert('导入失败：'+err.message);
     } finally {
-      importWriting = false;
+      importWriting=false;
     }
   }
 
   let importRequest = 0;
-  $('#tImport').addEventListener('change', async (e) => {
-    const file = e.target.files && e.target.files[0];
+  async function offerImport(e) {
+    const file = e.target.files?.[0];
     e.target.value = '';
-    if (!file) return;
-    const request = ++importRequest;
-    importReading = true;
-    const unsavedAtSelection = Boolean(persistTimer || trainingSaveFailed);
-    pending = null;
-    $('#impModal').hidden = true;
+    if (!file || importWriting) return;
+    const request=++importRequest;
+    importReading=true;
+    const unsavedAtSelection=Boolean(persistTimer||trainingSaveFailed);
+    pending=null;
+    $('#impModal').hidden=true;
+    for (const id of ['#impMerge','#impReplace']) { $(id).hidden=true;$(id).disabled=true; }
     try {
-      const raw = await file.text();
-      if (request !== importRequest) return;
-      pending = prepareImport(JSON.parse(raw));
-      const { converted, issues, partial } = pending;
-      const blocked = Boolean(pending.training && trainingReadError);
-      pending.previewRevision = trainingRaw;
-      pending.previewGeneration = trainingSaveGeneration;
-      if (partial) {
-        if (blocked) throw new Error('当前存档受保护，请选择完整且可恢复的训练备份。');
-        if (!checkPartialImport(pending, unsavedAtSelection)) { pending = null; return; }
-      }
-      const append = partial && !blocked ? appendTraining(state, pending) : null;
-      const canAppend = append && (append.addedDays || append.addedTemplates);
-      pending.canMerge = !blocked && (!partial || canAppend || Boolean(pending.habits?.length));
-      pending.canReplace = !partial && (!blocked || Boolean(damagedTraining));
-      if (blocked && !pending.canReplace) throw new Error('当前存档受保护，请选择完整且可恢复的训练备份。');
-      $('#impMerge').hidden = blocked;
-      $('#impMerge').disabled = !pending.canMerge;
-      $('#impMerge').textContent = partial
-        ? (canAppend || !pending.habits?.length ? '仅追加可恢复的新记录' : '仅合并习惯')
+      const raw=await file.text();
+      if (request!==importRequest) return;
+      const d=prepareImport(JSON.parse(raw));
+      d.previewRevision=trainingRaw;
+      d.previewGeneration=trainingSaveGeneration;
+      d.previewHabit=habitApp.revision();
+      checkImportVersions(d);
+      const trainBlocked=Boolean(d.training&&trainingReadError);
+      const habitBlocked=Boolean(d.habits&&habitApp.locked());
+      if (d.partial && !trainBlocked && !checkPartialImport(d,unsavedAtSelection)) return;
+      const append=d.partial&&!trainBlocked ? appendTraining(state,d) : null;
+      const canAppend=Boolean(append&&(append.addedDays||append.addedTemplates));
+      d.trainCanMerge=Boolean(d.training&&!trainBlocked&&(!d.partial||canAppend));
+      d.habitCanMerge=Boolean(d.habits&&!habitBlocked);
+      if(d.habitCanMerge) d.habitMerged=habitApp.merge(habitApp.archive(),d.habits);
+      // 删除影响直接取合并结果的实算值，独立习惯导入与组合导入共用这一份预览。
+      const removed=d.habitMerged?.removed||[];
+      d.habitRemoved=removed;
+      d.canMerge=d.trainCanMerge||d.habitCanMerge;
+      d.canReplace=!d.imperfect&&(!trainBlocked||Boolean(damagedTraining))&&(!habitBlocked||habitApp.recoverable());
+      if (!d.canMerge&&!d.canReplace&&!append) throw new Error('当前存档受保护，只能使用完整且可恢复的备份。');
+      pending=d;
+      $('#impMerge').hidden=!d.canMerge&&!append;
+      $('#impMerge').disabled=!d.canMerge;
+      $('#impMerge').textContent=removed.length ? '合并并接受'+removed.length+'项删除'
+        : d.trainCanMerge && d.partial ? '仅追加可恢复的新记录'
+        : !d.trainCanMerge && d.habitCanMerge && d.trainingScope ? '仅合并习惯'
         : '合并：保留两边记录';
-      $('#impReplace').hidden = !pending.canReplace;
-      $('#impReplace').disabled = !pending.canReplace;
-      $('#impReplace').textContent = blocked ? '从备份恢复' : '覆盖：用文件替换';
-      const ns = pending.training ? Object.keys(pending.training.sessions).length : 0;
-      const nh = pending.habits ? pending.habits.length : 0;
-      const recoverable = (partial ? '可恢复 ' : '可导入 ') + ns + ' 天训练。';
-      $('#impInfo').textContent = (converted
-        ? '识别到 ChatGPT 导出，共 ' + pending.sourceRecords + ' 条会话，' + recoverable + '导出的组缺少完成标记，可在导入后手动勾选。'
-        : (pending.training ? '备份原有 ' + pending.sourceRecords + ' 条训练日条目，' + recoverable : '') +
-          '文件里有 ' + nh + ' 个习惯。') +
-        (partial ? '将跳过 ' + issues.records + ' 条会话或模板、' + issues.actions + ' 个动作、' +
-          issues.sets + ' 个组和 ' + issues.fields + ' 处异常字段。' +
-          '该备份包含异常数据，为保护本机记录，同日期训练和身体反馈不会被替换。' +
-          '有 ' + append.retainedDays + ' 天与本机日期冲突，将保留本机记录；可追加 ' + append.addedDays +
-          ' 个新日期、' + append.addedTemplates + ' 个新模板。' +
-          (canAppend ? '' : '没有可追加的训练记录或模板，训练存档不会更新。') +
-          (issues.adaptive ? 'A1 配置或决策历史有异常，本次不会导入这些内容。' : '') +
-          '本机 A1 数据会保留。' +
-          (nh ? '习惯仍按原规则合并。' : '') : '') +
-        (blocked ? '本机训练存档无法安全读取。恢复前会另存损坏原件。' :
-          (partial ? '' : '合并同日记录时，训练优先保留有动作或计时的一份，同类记录取较新的一份。' +
-          '身体反馈按独立版本整份选择，明确清除也参与比较。同版本保留本机反馈。')) +
-        (!partial && pending.training ? (hasAdaptiveConflicts(state.adaptive, pending.training.adaptive)
-          ? 'A1 存在冲突，合并保留本机配置，同 ID 决策将标记待核查。' : '') + affectedTrainingText() : '');
-      $('#impModal').hidden = false;
-    } catch (err) {
-      if (request !== importRequest) return;
-      pending = null;
-      $('#impModal').hidden = true;
-      alert('导入失败：' + err.message);
+      $('#impReplace').hidden=!d.canReplace;
+      $('#impReplace').disabled=!d.canReplace;
+      $('#impReplace').textContent=trainBlocked||habitBlocked?'从备份恢复':'覆盖：用文件替换';
+      const ns=d.training?Object.keys(d.training.sessions).length:0;
+      const nh=d.habits?.habits.length||0;
+      const recoverable=(d.partial?'可恢复 ':'可导入 ')+ns+' 天训练。';
+      const hints=[];
+      if(d.training) hints.push((d.converted?'识别到 ChatGPT 导出，共 ':'备份原有 ')+d.sourceRecords+' 条训练日条目，'+recoverable);
+      if(d.converted) hints.push('导出的组缺少完成标记，可在导入后手动勾选。');
+      if(d.habits) hints.push('文件里有 '+nh+' 个习惯及 '+d.habits.deletedHabits.length+' 个删除标识。');
+      if(removed.length) {
+        const total=removed.reduce((n,h)=>n+h.days,0);
+        hints.push('合并会按备份里的删除标识移除本机 '+removed.length+' 项习惯（共 '+total+' 条完成记录）：'+
+          removed.slice(0,5).map(h=>h.name+'（'+h.days+' 条）').join('、')+(removed.length>5?' 等':'')+
+          '。这部分记录合并后不再保留，需重新导入含它们的备份才能恢复。');
+      }
+      if(d.trainingError) hints.push('训练部分不可导入：'+d.trainingError+'。');
+      if(d.habitError) hints.push('习惯部分不可导入：'+d.habitError+'。');
+      if(d.partial) {
+        const {issues}=d;
+        hints.push('将跳过 '+issues.records+' 条会话或模板、'+issues.actions+' 个动作、'+issues.sets+' 个组和 '+issues.fields+' 处异常字段。'+
+          '该备份包含异常数据，为保护本机记录，同日期训练和身体反馈不会被替换。');
+        if(append) hints.push('有 '+append.retainedDays+' 天与本机日期冲突，将保留本机记录；可追加 '+append.addedDays+
+          ' 个新日期、'+append.addedTemplates+' 个新模板。');
+        if(!canAppend) hints.push('没有可追加的训练记录或模板，训练存档不会更新。');
+        if(issues.adaptive) hints.push('A1 配置或决策历史有异常，本次不会导入这些内容。');
+        hints.push('本机 A1 数据会保留。');
+      }
+      if(d.imperfect&&d.habits) hints.push('习惯部分有效，经确认可单独合并，不能整体覆盖。');
+      if(trainBlocked||habitBlocked) hints.push('本机'+(trainBlocked?'训练':'')+(trainBlocked&&habitBlocked?'和':'')+
+        (habitBlocked?'习惯':'')+'存档受保护，恢复前会隔离保存损坏原件。');
+      if(d.habitMerged?.configConflicts||d.habitMerged?.dateConflicts) {
+        hints.push('习惯有 '+d.habitMerged.configConflicts+' 项配置冲突、'+d.habitMerged.dateConflicts+' 条同版本日期冲突，合并保留本机对应值。');
+      }
+      if(d.training&&!d.partial&&!trainBlocked) {
+        hints.push('同日训练优先保留有动作或计时的一份，同类记录取较新的一份。身体反馈按独立版本整份选择。');
+        if(hasAdaptiveConflicts(state.adaptive,d.training.adaptive)) hints.push('A1 存在冲突，合并保留本机配置，同 ID 决策将标记待核查。');
+        hints.push(affectedTrainingText());
+      }
+      if(d.habits&&d.canReplace) hints.push('覆盖会替换本机全部习惯、日期记录及删除标识。');
+      $('#impInfo').textContent=hints.join(' ');
+      $('#impModal').hidden=false;
+    } catch(err) {
+      if(request!==importRequest)return;
+      pending=null;
+      $('#impModal').hidden=true;
+      alert('导入失败：'+err.message);
     } finally {
-      if (request === importRequest) importReading = false;
+      if(request===importRequest)importReading=false;
     }
-  });
+  }
+  document.querySelector('.wrap').append($('#impModal'));
+  $('#tImport').addEventListener('change',offerImport);
+  $('#importFile').addEventListener('change',offerImport);
 
   $('#impMerge').addEventListener('click', () => takeImport(true));
   $('#impReplace').addEventListener('click', () => takeImport(false));
@@ -6720,6 +7191,40 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
     renderBackupTip();
   });
 
+  // 习惯联动只查询持久化训练快照，训练表单的待保存值不会进入这个接口。
+  let evidenceRaw, evidenceArchive;
+  const evidenceDays = new Map();
+  function trainingHabitEvidence(date, type) {
+    if (trainingReadError) return 'unknown';
+    try {
+      const raw = localStorage.getItem(TKEY) ?? localStorage.getItem(LEGACY_TKEY);
+      if (raw !== evidenceRaw) {
+        const parsed = raw === null ? { sessions:{} } : JSON.parse(raw);
+        validateTraining(parsed);
+        evidenceRaw = raw;
+        evidenceArchive = parsed;
+        evidenceDays.clear();
+      }
+      if (!own(evidenceArchive.sessions,date)) return 'notRecorded';
+      if (!evidenceDays.has(date)) {
+        const issues = trainingIssues();
+        const session = JSON.parse(JSON.stringify(evidenceArchive.sessions[date]));
+        const malformed = Array.isArray(session?.items) && session.items.some((it)=>
+          (it?.unit != null && !['次','分','秒'].includes(it.unit)) ||
+          (Array.isArray(it?.sets) && it.sets.some((set)=>Array.isArray(set) &&
+            [set[3],set[4]].some(flag=>flag != null && ![true,false,0,1].includes(flag)))));
+        const view = normalize({ schemaVersion:evidenceArchive.schemaVersion, sessions:{ [date]:session } },issues,true);
+        const result = malformed || Object.values(issues).some(Boolean) ? null : new Set((view.sessions[date]?.items || [])
+          .filter((item)=>completedWorkSets(item).length).map((item)=>mappingOf(item).trainingType));
+        evidenceDays.set(date,result);
+      }
+      const types = evidenceDays.get(date);
+      return !types ? 'unknown' : (type==='any' ? types.size>0 : types.has(type)) ? 'completed' : 'notRecorded';
+    } catch { return 'unknown'; }
+  }
+  habitApp.connectTraining(trainingHabitEvidence);
+  window.addEventListener('storage',(e)=>{ if (e.key===TKEY||e.key===LEGACY_TKEY||e.key===null) habitApp.refresh(); });
+
   if ('serviceWorker' in navigator) {
     const host = location.hostname;
     const secure = location.protocol === 'https:' || host === 'localhost' || host === '127.0.0.1';
@@ -6734,6 +7239,38 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
     if (!sess || !sess.startAt || sess.endAt) return;
     el.textContent = clockText(trainElapsed(sess));
   }, 1000);
+
+  /* ---- H18B / H18C / H18D：面板折叠、界面偏好与返回动作区 ---- */
+  // 折叠面板是静态 DOM，只切换 open，不参与任何业务渲染。
+  for (const el of document.querySelectorAll('.train-grid details[data-fold]')) {
+    const prefKey = el.dataset.fold;
+    el.open = uiPrefs.get(prefKey);
+    // toggle 不冒泡，直接挂在本元素上；只写偏好键，不触发业务存档。
+    el.addEventListener('toggle', () => uiPrefs.set(prefKey, el.open));
+  }
+
+  function updateJump() {
+    const btn = document.getElementById('toDayActions');
+    if (!btn) return;
+    if ($('#tab-train').hidden) { btn.hidden = true; return; }
+    const box = $('#tDay .items') || $('#tDay');
+    const rect = box.getBoundingClientRect();
+    const height = window.innerHeight || 0;
+    btn.hidden = rect.bottom > 0 && rect.top < height;
+  }
+  let jumpFrame = 0;
+  const queueJump = () => {
+    if (jumpFrame) return;
+    const run = () => { jumpFrame = 0; updateJump(); };
+    jumpFrame = typeof window.requestAnimationFrame === 'function' ? window.requestAnimationFrame(run) : setTimeout(run, 16);
+  };
+  window.addEventListener('scroll', queueJump, { passive: true });
+  window.addEventListener('resize', queueJump);
+  $('#toDayActions')?.addEventListener('click', () => {
+    const panel = $('#tDay');
+    if (panel && typeof panel.scrollIntoView === 'function') panel.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  });
+  $('[data-tab="train"]').addEventListener('click', () => updateJump());
 
   renderBackupTip();
   renderAll();

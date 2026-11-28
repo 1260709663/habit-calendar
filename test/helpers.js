@@ -81,6 +81,16 @@ function boot(opts) {
       if (opts.legacyRaw !== undefined) w.localStorage.setItem(LEGACY_STORE_KEY, opts.legacyRaw);
       if (opts.painDraft) w.sessionStorage.setItem('gym-pain-site-draft-v4', opts.painDraft);
       if (opts.habits) w.localStorage.setItem('habit-calendar-v1', JSON.stringify({ habits: opts.habits }));
+      if (opts.habitV1Raw !== undefined) w.localStorage.setItem('habit-calendar-v1', opts.habitV1Raw);
+      if (opts.habitRaw !== undefined) w.localStorage.setItem('habit-calendar-v2', opts.habitRaw);
+      if (opts.now) {
+        const NativeDate = w.Date;
+        w.Date = class extends NativeDate {
+          constructor(...args) { super(...(args.length ? args : [opts.now()])); }
+          static now() { return opts.now(); }
+        };
+      }
+      if (opts.beforeParse) opts.beforeParse(w);
     },
   });
 

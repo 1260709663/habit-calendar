@@ -140,6 +140,7 @@ module.exports.run = async (t) => {
   await importFile(target, exported);
   t.eq(target.$('#impModal').hidden, false, '新版正式导出可重新导入');
   target.click(target.$('#impReplace'));
+  await new Promise((resolve) => setTimeout(resolve, 10));
   const roundtrip = target.stored();
   equal(roundtrip.sessions, saved.sessions, '完整导入后会话及分类反馈深度一致');
   equal(roundtrip.exerciseMappings, saved.exerciseMappings, '完整导入后未来默认深度一致');

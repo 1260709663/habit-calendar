@@ -1,6 +1,6 @@
 const { isDeepStrictEqual } = require('node:util');
 const { STORE_KEY } = require('./helpers');
-const HABIT_KEY = 'habit-calendar-v1';
+const HABIT_KEY = 'habit-calendar-v2';
 
 module.exports.run = async (t) => {
   const dk = t.dk;
@@ -89,7 +89,7 @@ module.exports.run = async (t) => {
   equal(merged.exercises, local.exercises, '残缺备份不改本机动作库');
   equal(merged.overrides, local.overrides, '残缺备份不改本机部位覆盖');
   const habit = JSON.parse(raw(app, HABIT_KEY)).habits[0];
-  equal(habit.days, { [dk(-1)]: 1, [dk(0)]: 1 }, '习惯仍使用独立的合并规则');
+  equal(habit.days, { [dk(-1)]: {done:true,at:null}, [dk(0)]: {done:true,at:null} }, '习惯仍按日期独立合并并保留旧版本未知');
   app.close();
 
   const reloaded = t.boot({ seed: merged });
@@ -110,7 +110,8 @@ module.exports.run = async (t) => {
   t.eq(habitsOnly.$('#impMerge').textContent, '仅合并习惯', '允许单独合并习惯');
   merge(habitsOnly);
   t.eq(raw(habitsOnly), originalRaw, '只合并习惯不重写训练存档');
-  t.eq(JSON.parse(raw(habitsOnly, HABIT_KEY)).habits[0].name, '更新的习惯', '习惯更新仍正常写入');
+  t.eq(JSON.parse(raw(habitsOnly, HABIT_KEY)).habits[0].name, '本机习惯', '同 ID 配置冲突保留本机');
+  t.eq(JSON.parse(raw(habitsOnly, HABIT_KEY)).habits[0].days[dk(0)].done, true, '只合并习惯时新日期正常写入');
   habitsOnly.close();
 
   const external = t.boot({ seed: local });

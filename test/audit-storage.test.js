@@ -1,5 +1,5 @@
 const { STORE_KEY, LEGACY_STORE_KEY } = require('./helpers');
-const HABIT_KEY = 'habit-calendar-v1';
+const HABIT_KEY = 'habit-calendar-v2';
 
 module.exports.run = async (t) => {
   const dk = t.dk;
@@ -48,8 +48,9 @@ module.exports.run = async (t) => {
   const invalid = t.boot({ seed: old, habits: [{ id: 'local', name: '本机习惯' }] });
   const snapshot = [STORE_KEY, HABIT_KEY].map((key) => invalid.win.localStorage.getItem(key));
   await importFile(invalid, { training: true, habits: [{ id: 'other', name: '外来习惯' }] });
-  t.eq(invalid.$('#impModal').hidden, true, '无效组合备份不给出覆盖按钮');
-  t.ok(invalid.errors.some((e) => e.includes('会话列表')), '告知无效备份原因');
+  t.eq(invalid.$('#impReplace').disabled, true, '无效组合备份不给出覆盖按钮');
+  t.contains(invalid.$('#impInfo').textContent, '会话列表', '告知无效训练部分原因');
+  t.contains(invalid.$('#impMerge').textContent, '仅合并习惯', '有效习惯需单独确认合并');
   const combined = { ...backup({ [dk(-1)]: day(80, 'constructor') }), habits: [{ id: 'other', name: '外来习惯' }] };
   const storage = invalid.win.Storage.prototype;
   const setItem = storage.setItem;
@@ -58,6 +59,7 @@ module.exports.run = async (t) => {
     return setItem.call(this, key, value);
   };
   await importFile(invalid, combined, '#impReplace');
+  await new Promise((resolve) => setTimeout(resolve, 10));
   t.eq(JSON.stringify([STORE_KEY, HABIT_KEY].map((key) => invalid.win.localStorage.getItem(key))),
     JSON.stringify(snapshot), '组合导入中途失败会回滚已经写入的训练键');
   storage.setItem = setItem;

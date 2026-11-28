@@ -127,6 +127,7 @@ module.exports.run = async (t) => {
   const json = JSON.parse(await exportBlob.text());
   const restoring = t.boot({ seed: { sessions: {} } });
   await importData(restoring, json, '#impReplace');
+  await new Promise((resolve) => setTimeout(resolve, 10));
   for (const key of Object.keys(merged.sessions)) {
     t.eq(JSON.stringify(restoring.stored().sessions[key].feedback), JSON.stringify(merged.sessions[key].feedback),
       '导出与重新导入保留反馈 ' + key);

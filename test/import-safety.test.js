@@ -1,5 +1,5 @@
 const { STORE_KEY, LEGACY_STORE_KEY } = require('./helpers');
-const HABIT_KEY = 'habit-calendar-v1';
+const HABIT_KEY = 'habit-calendar-v2';
 const QUARANTINE = STORE_KEY + '-quarantine';
 
 module.exports.run = async (t) => {

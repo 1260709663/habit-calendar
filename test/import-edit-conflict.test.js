@@ -1,6 +1,6 @@
 const { deepStrictEqual } = require('node:assert/strict');
 const { STORE_KEY } = require('./helpers');
-const HABIT_KEY = 'habit-calendar-v1';
+const HABIT_KEY = 'habit-calendar-v2';
 
 module.exports.run = async (t) => {
   const today = t.dk(0);
