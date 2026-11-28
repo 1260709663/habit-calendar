@@ -139,6 +139,13 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
 .muscle-summary p{margin:5px 0}
 .muscle-breakdown{margin:4px 0 8px;padding-left:20px}
 .muscle-breakdown li{margin:3px 0}
+.dose-period,.dose-main{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.dose-period select{color:inherit;background:var(--card);border:1px solid var(--line);border-radius:6px;padding:5px}
+.dose-summary{font-variant-numeric:tabular-nums}
+.dose-group>summary{padding-block:5px}
+.dose-group .wbar{margin:4px 0}
+.dose-trend{display:block;max-width:100%;height:auto;margin:8px 0}
+.dose-detail{margin-left:8px}
 .muscle-filter,.mapping-fields{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin:8px 0}
 .muscle-filter select,.mapping-fields select{color:inherit;background:var(--card);border:1px solid var(--line);border-radius:6px;padding:5px}
 .mapping-fields label{display:grid;gap:3px;font-size:13px}
@@ -450,7 +457,7 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
           <div class="legend" id="tLegend"></div>
         </section>
         <section class="card-panel week">
-          <h3>本周部位</h3>
+          <h3>训练量统计</h3>
           <div id="tWeek"></div>
         </section>
         <section class="card-panel week">
@@ -474,6 +481,7 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
         <h3 id="mTitle"></h3>
         <p class="mpr" id="mPr"></p>
         <div id="mChart"></div>
+        <div id="mDose"></div>
         <div id="mList"></div>
       </div>
     </div>
@@ -1917,11 +1925,11 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
   }
 
   /* ---- 渲染：头部与日历 ---- */
-  function weekRange() {
-    const dow = (today.getDay() + 6) % 7;
-    const start = new Date(today.getFullYear(), today.getMonth(), today.getDate() - dow);
-    const startK = toKey(start);
-    return [startK, fromDayNum(dayNum(startK) + 6)];
+  function weekRange(asOf = todayKey) {
+    const day = dayNum(asOf);
+    const dow = (new Date(day * DAY).getUTCDay() + 6) % 7;
+    const monday = day - dow;
+    return [fromDayNum(monday), fromDayNum(monday + 6)];
   }
 
   function renderHead() {
@@ -2167,11 +2175,11 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
       if (prevTotals && prevTotals.pendingN) {
         d += '<span class="rmuted">上次有工作组未勾选</span>';
       }
-      rows.push('<div class="rline"><span class="rkey">实际容量</span>' + fmtVol(vol) + d + '</div>');
+      rows.push('<div class="rline"><span class="rkey">旧口径实际容量</span>' + fmtVol(vol) + d + '</div>');
     }
 
     if (rirLow || rirHigh) {
-      rows.push('<div class="rline"><span class="rkey">强度</span>' +
+      rows.push('<div class="rline"><span class="rkey">原 RIR 摘要</span>' +
         (rirLow ? rirLow + ' 组 RIR≤1' : '') +
         (rirLow && rirHigh ? '<span class="rsep">·</span>' : '') +
         (rirHigh ? rirHigh + ' 组 RIR≥4' : '') + '</div>');
@@ -2187,6 +2195,12 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
       rows.push('<div class="rline"><span class="rkey">纪录</span>🏆 ' +
         prs.slice(0, 3).map(esc).join('、') + (prs.length > 3 ? ' 等 ' + prs.length + ' 项' : '') + '</div>');
     }
+
+    const dose = doneN ? calculateTrainingDose([s]) : null;
+    if (dose) rows.push('<details class="muscle-summary"><summary>当日训练量与动作计量</summary>' +
+      '<p>抗阻 ' + dose.types.resistance + ' 组 · 稳定训练 ' + dose.types.stability + ' 组 · 有氧 ' +
+      dose.types.cardio + ' 条</p>' + doseRirHtml(dose.globalRir, dose.rirCoverage, dose.types.resistance, ' 组') +
+      doseActionsHtml(dose) + '</details>');
 
     const fv = s.feel || '';
     const feel = '<div class="feeline" aria-label="训练感受">' + Object.entries(FEEL_LABELS).map(([v, t]) => {
@@ -2698,7 +2712,7 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
     const pc = {};
     s.items.forEach((it) => { pc[it.part] = (pc[it.part] || 0) + completedWorkSets(it).length; });
     const partList = PARTS.filter((p) => pc[p]).map((p) =>
-      '<div class="rrow"><span>' + p + '</span><b>' + pc[p] + ' 组</b></div>').join('');
+      '<div class="rrow" data-part="' + p + '"><span>' + p + '</span><b>' + pc[p] + ' 组</b></div>').join('');
 
     const footBtns = [];
     footBtns.push('<button type="button" class="mini" id="tplOpen">模板</button>');
@@ -2793,119 +2807,400 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
   }
 
   /* ---- 渲染：本周部位 ---- */
-  function weekSessions() {
-    const [start, end] = weekRange();
-    return Object.entries(state.sessions).filter(([key]) => key >= start && key <= end && key <= todayKey)
-      .map(([, session]) => session);
+  const DOSE_MODEL = Object.freeze({ version: 1, primary: 1, secondary: 0.5, stabilizer: 0 });
+  const RIR_BINS = {
+    rir0: 'RIR 0', rir1to3: 'RIR 1–3', rir4to5: 'RIR 4–5', rir6to10: 'RIR 6–10', unknown: '未记 RIR',
+  };
+  const DOSE_PERIODS = { week: '本周', days7: '最近7天', days28: '最近28天' };
+  let dosePeriod = 'week';
+  let bodyDosePart = '';
+
+  function doseWindow(period, asOf = todayKey) {
+    if (period === 'week') return [weekRange(asOf)[0], asOf];
+    return [fromDayNum(dayNum(asOf) - (period === 'days28' ? 27 : 6)), asOf];
   }
 
-  function muscleParticipation(sessions) {
+  function doseSessions(archive, [start, end]) {
+    return Object.entries(archive).filter(([key]) => key >= start && key <= end);
+  }
+
+  function weekSessions() {
+    return doseSessions(state.sessions, doseWindow('week'));
+  }
+
+  function rirBin(rir) {
+    if (!Number.isInteger(rir) || rir < 0 || rir > 10) return 'unknown';
+    if (rir === 0) return 'rir0';
+    if (rir <= 3) return 'rir1to3';
+    return rir <= 5 ? 'rir4to5' : 'rir6to10';
+  }
+
+  const emptyRir = () => ({ rir0: 0, rir1to3: 0, rir4to5: 0, rir6to10: 0, unknown: 0 });
+  const roleCounts = () => ({ primary: 0, secondary: 0, stabilizer: 0 });
+  const coverageOf = (known, total) => total ? known / total : null;
+
+  function doseActionMode(item, mapping) {
+    const unit = item.unit || '次';
+    const variant = mapping.variant || {};
+    const countMode = variant.countingMode || (unit === '次' ? 'standard' : 'timed');
+    const explicitAssist = SEED_ASSIST.includes(item.name) || /^(?:band_)?assisted_/.test(mapping.exerciseId || '');
+    const explicitWeighted = /^weighted_/.test(mapping.exerciseId || '');
+    const conflict = (explicitAssist && !item.assist) || (explicitWeighted && item.assist) ||
+      (variant.countingMode === 'standard' && unit !== '次') || (countMode === 'timed' && unit === '次');
+    return { unit, countMode, conflict, variant };
+  }
+
+  // 旧版角色计数与 D1 共用已完成组。一级折算按同一原始组的最高角色权重计算。
+  function calculateTrainingDose(sessions) {
     const roles = Object.keys(MUSCLE_ROLES);
-    const counts = () => ({ primary: 0, secondary: 0, stabilizer: 0 });
-    const groups = Object.fromEntries(PARTS.filter((p) => p !== '有氧').map((p) => [p, counts()]));
-    const muscles = Object.fromEntries(MUSCLES.map(([id]) => [id, counts()]));
-    const stabilityGroups = Object.fromEntries(Object.keys(groups).map((p) => [p, counts()]));
-    const stabilityMuscles = Object.fromEntries(MUSCLES.map(([id]) => [id, counts()]));
+    const byKeys = (keys, init) => Object.fromEntries(keys.map((k) => [k, init()]));
+    const parts = PARTS.filter((p) => p !== '有氧');
+    const ids = MUSCLES.map(([id]) => id);
+    const counts = () => ({ ...roleCounts(), dose: 0, rir: emptyRir(), rirCoverage: null, contributions: new Map() });
+    const groups = byKeys(parts, counts);
+    const muscles = byKeys(ids, counts);
+    const stabilityGroups = byKeys(parts, roleCounts);
+    const stabilityMuscles = byKeys(ids, roleCounts);
+    const tensor = byKeys(ids, () => byKeys(roles, emptyRir));
     const types = { resistance: 0, stability: 0, cardio: 0 };
-    const unresolvedGroups = {};
-    let total = 0, unresolved = 0, coveredResistance = 0;
-    for (const session of sessions) for (const item of session.items) {
-      const n = completedWorkSets(item).length;
-      if (!n) continue;
-      const mapping = mappingOf(item);
-      total += n;
-      types[mapping.trainingType] += n;
-      if (mapping.trainingType !== 'cardio' && (mapping.mappingStatus === 'unresolved' ||
-        (mapping.trainingType === 'resistance' && !mapping.muscles.primary.length))) {
-        unresolved += n;
-        for (const p of mapping.unresolvedGroups) unresolvedGroups[p] = (unresolvedGroups[p] || 0) + n;
-      } else if (mapping.trainingType === 'resistance') {
-        coveredResistance += n;
-      }
-      if (mapping.trainingType === 'cardio') continue;
-      const isStability = mapping.trainingType === 'stability';
-      const muscleCounts = isStability ? stabilityMuscles : muscles;
-      const groupCounts = isStability ? stabilityGroups : groups;
-      for (const role of roles) {
-        const parents = new Set();
-        for (const id of mapping.muscles[role]) {
-          muscleCounts[id][role] += n;
-          parents.add(MUSCLE_BY_ID.get(id).group);
+    const unresolvedGroups = byKeys(parts, () => 0);
+    const unresolvedStabilityGroups = byKeys(parts, () => 0);
+    const unresolvedActions = { resistance: new Map(), stability: new Map() };
+    const actions = new Map();
+    const durations = { resistance: 0, stability: 0, cardio: 0 };
+    const daysWithRecords = new Set();
+    const globalRir = emptyRir();
+    const bins = Object.keys(globalRir);
+    const legacy = { parts: Object.create(null), volume: 0 };
+    let total = 0, days = 0, unresolvedResistance = 0, unresolvedStability = 0, coveredResistance = 0;
+
+    function addDose(target, weight, action, rir, n) {
+      target.dose += n * weight;
+      for (const bin of bins) target.rir[bin] += rir[bin] * weight;
+      if (!target.contributions.has(action)) target.contributions.set(action, { ...roleCounts(), dose: 0 });
+      target.contributions.get(action).dose += n * weight;
+    }
+
+    for (const entry of sessions) {
+      const [date, session] = Array.isArray(entry) ? entry : [null, entry];
+      let recorded = false;
+      for (const item of session.items) {
+        const sets = completedWorkSets(item);
+        const n = sets.length;
+        if (!n) continue;
+        recorded = true;
+        const mapping = mappingOf(item);
+        const { trainingType: type, muscles: mapped, unresolvedGroups: pending = [] } = mapping;
+        const mode = doseActionMode(item, mapping);
+        const { unit, countMode, conflict, variant } = mode;
+        const assist = !!item.assist;
+        const key = JSON.stringify([item.name, type, unit, assist, countMode, conflict, mapping.exerciseId,
+          Object.entries(variant).sort()]);
+        if (!actions.has(key)) actions.set(key, { name: item.name, type, unit, assist, countMode, conflict, variant: { ...variant },
+          category: mapping.exerciseId || mapping.familyId || item.part, functionTags: new Set(), sets: 0, seconds: 0,
+          repetitions: 0, rawCount: 0, compositeRecords: [], loads: new Set(),
+          capacity: type === 'resistance' && unit === '次' && countMode === 'standard' && !assist && !conflict ? 0 : null });
+        const action = actions.get(key);
+        const rir = emptyRir();
+        const nav = legacy.parts[item.part] ||= { sets: 0, volume: 0 };
+        total += n;
+        types[type] += n;
+        nav.sets += n;
+        action.sets += n;
+        for (const tag of mapping.functionTags || []) action.functionTags.add(tag);
+        for (const set of sets) {
+          const [load, value, rawRir] = set;
+          const volume = setVol(item, set);
+          nav.volume += volume;
+          legacy.volume += volume;
+          if (type === 'resistance') {
+            const bin = rirBin(rawRir);
+            rir[bin] += 1;
+            globalRir[bin] += 1;
+          }
+          if (assist && unit === '次' && countMode !== 'composite') action.loads.add(load);
+          if (action.capacity !== null) action.capacity += load * value;
+          if (countMode === 'composite') action.compositeRecords.push({ value, unit, note: item.note || '' });
+          else if (unit === '秒' || unit === '分') {
+            const seconds = unit === '分' ? 60 * value : value;
+            durations[type] += seconds;
+            action.seconds += seconds;
+          } else if (countMode === 'standard') action.repetitions += value;
+          else action.rawCount += value;
         }
-        for (const p of parents) groupCounts[p][role] += n;
+        const resistance = type === 'resistance';
+        const uncertain = mapping.mappingStatus === 'unresolved' || pending.length ||
+          (resistance && !mapped.primary.some((id) => MUSCLE_BY_ID.has(id)));
+        if (type !== 'cardio' && uncertain) {
+          if (resistance) unresolvedResistance += n;
+          else unresolvedStability += n;
+          const pendingParts = resistance ? unresolvedGroups : unresolvedStabilityGroups;
+          for (const p of pending) if (own(pendingParts, p)) pendingParts[p] += n;
+          const list = unresolvedActions[type];
+          const record = list.get(item.name) || { name: item.name, sets: 0, groups: new Map() };
+          record.sets += n;
+          for (const p of pending) record.groups.set(p, (record.groups.get(p) || 0) + n);
+          list.set(item.name, record);
+        } else if (resistance) coveredResistance += n;
+        if (type === 'cardio') continue;
+        const muscleCounts = resistance ? muscles : stabilityMuscles;
+        const groupCounts = resistance ? groups : stabilityGroups;
+        const groupWeights = new Map();
+        for (const role of roles) {
+          const parents = new Set();
+          const weight = DOSE_MODEL[role];
+          for (const id of mapped[role]) {
+            const parent = MUSCLE_BY_ID.get(id)?.group;
+            if (!parent) continue;
+            const target = muscleCounts[id];
+            target[role] += n;
+            parents.add(parent);
+            if (!resistance) continue;
+            for (const bin of bins) tensor[id][role][bin] += rir[bin];
+            addDose(target, weight, action, rir, n);
+            target.contributions.get(action)[role] += n;
+          }
+          for (const p of parents) {
+            groupCounts[p][role] += n;
+            if (resistance) {
+              const group = groupWeights.get(p) || { weight: 0, roles: [] };
+              group.weight = Math.max(weight, group.weight);
+              group.roles.push(role);
+              groupWeights.set(p, group);
+            }
+          }
+        }
+        for (const [p, group] of groupWeights) {
+          addDose(groups[p], group.weight, action, rir, n);
+          for (const role of group.roles) groups[p].contributions.get(action)[role] += n;
+        }
+      }
+      if (recorded) {
+        if (date === null) days += 1;
+        else daysWithRecords.add(date);
       }
     }
-    return { groups, muscles, stabilityGroups, stabilityMuscles, types, total, unresolved, unresolvedGroups,
-      coveredResistance };
+    for (const target of [...Object.values(muscles), ...Object.values(groups)]) {
+      target.rirCoverage = coverageOf(target.dose - target.rir.unknown, target.dose);
+    }
+    return { doseModelVersion: DOSE_MODEL.version, days: days + daysWithRecords.size,
+      recordedDates: [...daysWithRecords].sort(), total, types, groups, muscles, stabilityGroups, stabilityMuscles,
+      unresolved: unresolvedResistance + unresolvedStability, unresolvedResistance, unresolvedStability, unresolvedGroups,
+      unresolvedStabilityGroups, unresolvedActions, coveredResistance, mappingCoverage: coverageOf(coveredResistance, types.resistance),
+      globalRir, rirCoverage: coverageOf(types.resistance - globalRir.unknown, types.resistance),
+      actions: [...actions.values()], durations, tensor, legacy };
   }
+  const muscleParticipation = calculateTrainingDose;
 
   function participationText(counts) {
     return Object.entries(MUSCLE_ROLES).map(([role, label]) => label + ' ' + counts[role] + ' 组').join(' · ');
   }
 
-  function muscleBreakdown(part, stats) {
-    const ids = MUSCLES.filter(([, , group]) => group === part);
-    if (!ids.length) return '<p>有氧完成 ' + stats.types.cardio + ' 组</p>';
-    const stable = ids.filter(([id]) => Object.values(stats.stabilityMuscles[id]).some(Boolean));
-    return '<ul class="muscle-breakdown">' + ids.map(([id, label]) =>
-      '<li data-muscle-count="' + id + '">' + label + ' · ' + participationText(stats.muscles[id]) + '</li>').join('') +
-      '</ul>' + (stable.length ? '<p>核心稳定训练 · ' + participationText(stats.stabilityGroups[part]) +
-        '</p><ul class="muscle-breakdown">' + stable.map(([id, label]) =>
-          '<li data-stability-count="' + id + '">' + label + ' · ' + participationText(stats.stabilityMuscles[id]) + '</li>').join('') +
-        '</ul>' : '') + (stats.unresolvedGroups[part] ? '<p>主要细分待确认 ' + stats.unresolvedGroups[part] + ' 组</p>' : '');
+  const doseNumber = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 3, useGrouping: false });
+  const doseNum = (n) => doseNumber.format(n);
+  const coverageText = (coverage) => coverage === null ? '—' : doseNum(Math.round(coverage * 1000) / 10) + '%';
+  const doseDuration = (seconds) => seconds < 60 ? doseNum(seconds) + ' 秒' : doseNum(seconds / 60) + ' 分钟';
+  const recordedDuration = (seconds) => seconds ? doseDuration(seconds) : '—';
+
+  function doseRirHtml(counts, coverage, total, unit) {
+    return '<p class="dose-rir">RIR 记录覆盖率 ' + coverageText(coverage) +
+      (total ? ' · ' + Object.entries(RIR_BINS).map(([bin, label]) =>
+        label + ' ' + doseNum(counts[bin]) + unit).join(' · ') : '') + '</p>';
   }
 
-  function muscleWeekHtml(stats, opened) {
-    const { total, types, unresolved, coveredResistance } = stats;
-    return '<section class="muscle-summary"><h4>科学肌群参与</h4>' +
-      '<p class="muscle-totals">实际 ' + total + ' 组 · 抗阻 ' + types.resistance + ' 组 · 核心稳定 ' +
-      types.stability + ' 组 · 有氧 ' + types.cardio + ' 组</p>' +
-      '<p class="muted">主要细分待确认 ' + unresolved + ' 组 · 抗阻主要细分覆盖 ' + coveredResistance +
-      '/' + types.resistance + ' 组。参与组数按角色独立统计，0 表示该角色没有已归类的组。</p>' +
-      PARTS.filter((p) => p !== '有氧').map((part) =>
-        '<details data-muscle-group="' + part + '"' + (opened.has(part) ? ' open' : '') + '><summary>' + part +
-        ' · ' + participationText(stats.groups[part]) + '</summary>' + muscleBreakdown(part, stats) + '</details>').join('') +
-      '</section>';
+  function dosePendingHtml(actions, part) {
+    const entries = [...actions.values()].filter((a) => !part || a.groups.has(part));
+    if (!entries.length) return '';
+    return '<ul class="muscle-breakdown">' + entries.map((a) =>
+      '<li>' + esc(a.name) + ' · ' + (part ? a.groups.get(part) : a.sets) + ' 组' +
+      (!part && a.groups.size ? '（' + [...a.groups.keys()].map(esc).join('、') + '）' : '') + '</li>').join('') + '</ul>';
+  }
+
+  function doseModeText(action) {
+    const combination = action.countMode === 'composite' ? '复合计数' : action.unit;
+    const variants = Object.entries(action.variant).filter(([key]) => key !== 'countingMode')
+      .map(([key, value]) => VARIANT_OPTIONS[key]?.values[value]).filter(Boolean);
+    return [combination, action.assist ? '辅助' : '', action.conflict ? '计量模式待确认' : '', ...variants]
+      .filter(Boolean).join(' · ');
+  }
+
+  function doseActionHtml(action) {
+    const tags = [...action.functionTags].map((tag) => FUNCTION_TAGS[tag]).filter(Boolean);
+    const measures = [action.sets + (action.type === 'cardio' ? ' 条' : ' 组'), doseModeText(action)];
+    if (action.seconds) measures.push(doseDuration(action.seconds));
+    if (action.repetitions) measures.push('记录 ' + doseNum(action.repetitions) + ' 次');
+    if (action.rawCount) measures.push('原始计数 ' + doseNum(action.rawCount));
+    if (action.capacity !== null) measures.push('记录负重容量 ' + doseNum(action.capacity) + ' kg·次');
+    else if (action.assist || action.conflict) measures.push('记录负重容量不适用');
+    if (action.loads.size) measures.push('辅助负重 ' + [...action.loads].map(doseNum).join('、') + ' kg');
+    if (tags.length) measures.push(tags.join('、'));
+    const composite = action.compositeRecords.length ? '<ul class="muscle-breakdown">' +
+      action.compositeRecords.map(({ value, unit, note }) => '<li>原始计数 ' + doseNum(value) + ' ' + esc(unit) +
+        (note ? ' · ' + esc(note) : '') + '</li>').join('') + '</ul>' : '';
+    return '<li><b>' + esc(action.name) + '</b> · ' + measures.join(' · ') + composite + '</li>';
+  }
+
+  function doseActionsHtml(stats) {
+    return Object.entries(TRAINING_TYPES).map(([type, label]) => {
+      const actions = stats.actions.filter((a) => a.type === type);
+      if (!actions.length) return '';
+      return '<h5>' + label + '</h5><ul class="muscle-breakdown">' + actions.map(doseActionHtml).join('') + '</ul>';
+    }).join('');
+  }
+
+  function muscleBreakdown(part, stats, { average = false, opened = new Set(), openTrends = new Set() } = {}) {
+    if (!stats.total) return '<p class="muted">暂无已完成记录</p>';
+    const ids = MUSCLES.filter(([, , group]) => group === part);
+    if (!ids.length) return '<p>有氧 ' + stats.types.cardio + ' 条 · 记录时长 ' + recordedDuration(stats.durations.cardio) +
+      '</p><ul class="muscle-breakdown">' + stats.actions.filter((a) => a.type === 'cardio').map(doseActionHtml).join('') + '</ul>';
+    const group = stats.groups[part];
+    const pending = stats.unresolvedGroups[part];
+    const stable = ids.filter(([id]) => Object.values(stats.stabilityMuscles[id]).some(Boolean));
+    const pendingList = dosePendingHtml(stats.unresolvedActions.resistance, part);
+    const trendInfo = (id) => '<details data-dose-trend="' + id + '"' + (openTrends.has(id) ? ' open' : '') +
+      '><summary>最近8个自然周趋势</summary><div></div></details>';
+    return doseRirHtml(group.rir, group.rirCoverage, group.dose, ' 折算组') +
+      (pending ? '<p>本部位有 ' + pending + ' 组主要细分待确认，涉及动作如下。</p>' + pendingList : '') +
+      ids.map(([id, label]) => {
+        const entry = stats.muscles[id];
+        const contributions = [...entry.contributions].map(([action, counts]) =>
+          '<li>' + esc(action.name) + '（' + doseModeText(action) + '） · ' + participationText(counts) +
+          ' · 折算 ' + doseNum(counts.dose) + ' 组</li>').join('');
+        return '<details class="dose-detail" data-dose-muscle="' + id + '"' + (opened.has(id) ? ' open' : '') +
+          '><summary data-muscle-count="' + id + '">' + label + ' · ' +
+          (entry.dose || pending ? '已分类折算 ' + doseNum(entry.dose) + ' 组' :
+            (entry.stabilizer ? '有稳定参与' : '暂无已知抗阻参与')) +
+          (pending ? ' · 本部位另有 ' + pending + ' 组待细分' : '') + '</summary>' +
+          '<p>' + participationText(entry) + '</p>' +
+          (average ? '<p>最近28天平均每7天记录量 ' + doseNum(entry.dose / 4) + ' 折算组</p>' : '') +
+          doseRirHtml(entry.rir, entry.rirCoverage, entry.dose, ' 折算组') +
+          (contributions ? '<h5>动作贡献</h5><ul class="muscle-breakdown">' + contributions + '</ul>' : '') +
+          (pending ? '<details><summary>相关待细分动作</summary>' + pendingList + '</details>' : '') +
+          trendInfo(id) + '</details>';
+      }).join('') + (stable.length ? '<p>核心稳定训练 · ' + participationText(stats.stabilityGroups[part]) +
+        '</p><ul class="muscle-breakdown">' + stable.map(([id, label]) =>
+          '<li data-stability-count="' + id + '">' + label + ' · ' + participationText(stats.stabilityMuscles[id]) + '</li>').join('') +
+        '</ul>' : '') + (stats.unresolvedStabilityGroups[part] ? '<p>稳定训练有 ' +
+        stats.unresolvedStabilityGroups[part] + ' 组待细分</p>' + dosePendingHtml(stats.unresolvedActions.stability, part) : '');
+  }
+
+  function muscleWeekHtml(stats, openGroups, openMuscles, openTrends) {
+    const { total, types, days, coveredResistance, mappingCoverage, unresolvedResistance, unresolvedStability } = stats;
+    const average = dosePeriod === 'days28';
+    const filter = '<div class="dose-period"><label for="dosePeriod">统计范围</label><select id="dosePeriod">' +
+      mappingOptions(DOSE_PERIODS, dosePeriod) + '</select></div>';
+    const summary = '<p class="dose-summary" data-dose-overview>训练 ' + days + ' 天 · 抗阻 ' + types.resistance +
+      ' 组 · 稳定训练 ' + types.stability + ' 组 · 有氧 ' + types.cardio + ' 条' +
+      '，记录时长 ' + recordedDuration(stats.durations.cardio) + '</p>' +
+      '<p>抗阻主要映射覆盖率 ' + coverageText(mappingCoverage) +
+      (types.resistance ? '（' + coveredResistance + '/' + types.resistance + '）' : '') +
+      (unresolvedResistance ? ' · 主要细分待确认 ' + unresolvedResistance + ' 组' : '') + '</p>' +
+      '<p>抗阻 RIR 记录覆盖率 ' + coverageText(stats.rirCoverage) + '</p>';
+    if (!total) return '<section class="muscle-summary">' + filter + '<p>暂无已完成记录</p>' + summary + '</section>';
+    const span = stats.recordedDates;
+    const max = Math.max(1, ...Object.values(stats.groups).map((g) => g.dose));
+    return '<section class="muscle-summary">' + filter + summary +
+      (average ? '<p class="muted">最近28天平均每7天记录量按折算组数除以4。可观察的完成日期跨度 ' +
+        span[0] + ' 至 ' + span.at(-1) + '。</p>' : '') +
+      Object.entries(stats.groups).map(([part, group]) =>
+        '<details class="dose-group" data-muscle-group="' + part + '"' + (openGroups.has(part) ? ' open' : '') +
+        '><summary>' + part + ' · 已分类折算 ' + doseNum(group.dose) + ' 组' +
+        (stats.unresolvedGroups[part] ? ' · 另有 ' + stats.unresolvedGroups[part] + ' 组主要细分待确认' : '') +
+        '<div class="wbar" aria-hidden="true"><i style="width:' + (100 * group.dose / max) + '%"></i></div></summary>' +
+        (average ? '<p>最近28天平均每7天记录量 ' + doseNum(group.dose / 4) + ' 折算组</p>' : '') +
+        '<p>' + participationText(group) + '</p>' + muscleBreakdown(part, stats, { average, opened: openMuscles, openTrends }) +
+        '</details>').join('') +
+      '<details><summary>RIR 分布、待分类动作和计量记录</summary>' +
+      doseRirHtml(stats.globalRir, stats.rirCoverage, types.resistance, ' 组') +
+      '<p class="muted">D1 按主要 1、次要 0.5、稳定 0 折算，用于统计训练剂量。' +
+      '稳定参与另行计组。RIR 来自整组动作记录，计时及复合计数沿用原记录语境。</p>' +
+      (unresolvedResistance ? '<p>抗阻主要细分待确认 ' + unresolvedResistance + ' 组</p>' + dosePendingHtml(stats.unresolvedActions.resistance) : '') +
+      (unresolvedStability ? '<p>稳定训练待细分 ' + unresolvedStability + ' 组</p>' + dosePendingHtml(stats.unresolvedActions.stability) : '') +
+      '<p>稳定训练记录时长 ' + recordedDuration(stats.durations.stability) + '</p>' + doseActionsHtml(stats) + '</details></section>';
   }
 
   function renderWeek() {
-    const sessions = weekSessions();
-    const sets = {};
-    const vols = {};
-    let totalSets = 0, totalVol = 0, days = 0;
-    for (const s of sessions) {
-      let daySets = 0;
-      s.items.forEach((it) => {
-        const done = completedWorkSets(it);
-        const v = done.reduce((a, x) => a + setVol(it, x), 0);
-        sets[it.part] = (sets[it.part] || 0) + done.length;
-        vols[it.part] = (vols[it.part] || 0) + v;
-        daySets += done.length;
-        totalVol += v;
-      });
-      totalSets += daySets;
-      if (daySets) days += 1;
-    }
-    $('#tPill').textContent = '本周 ' + days + ' 练';
-    const maxVol = Math.max(1, ...PARTS.map((p) => vols[p] || 0));
-    const maxSets = Math.max(1, ...PARTS.map((p) => sets[p] || 0));
+    const sessions = dosePeriod === 'week' ? weekSessions() : doseSessions(state.sessions, doseWindow(dosePeriod));
+    const stats = calculateTrainingDose(sessions);
+    const { total: totalSets, days, legacy: { parts, volume: totalVol } } = stats;
+    const weekDays = dosePeriod === 'week' ? days : weekSessions().filter(([, s]) => hasCompletedWork(s)).length;
+    $('#tPill').textContent = '本周 ' + weekDays + ' 练';
+    const maxVol = Math.max(1, ...PARTS.map((p) => parts[p]?.volume || 0));
+    const maxSets = Math.max(1, ...PARTS.map((p) => parts[p]?.sets || 0));
     const useVol = totalVol > 0;
     const rows = PARTS.map((p) => {
-      const n = sets[p] || 0;
-      const v = vols[p] || 0;
+      const n = parts[p]?.sets || 0;
+      const v = parts[p]?.volume || 0;
       const w = Math.round(((useVol ? v / maxVol : n / maxSets)) * 100);
       return '<div class="wrow"><span>' + p + '</span>' +
         '<div class="wbar"><i style="width:' + w + '%"></i></div>' +
         '<b>' + n + ' 组 · ' + fmtVol(v) + '</b></div>';
     }).join('');
     const head = totalSets
-      ? '<p class="weektotal">本周 ' + days + ' 练 · 已完成 ' + totalSets + ' 组 · 实际容量 ' + fmtVol(totalVol) + '</p>'
-      : '<p class="weekhint">本周还没有已完成的工作组</p>';
-    const opened = new Set([...$('#tWeek').querySelectorAll('[data-muscle-group][open]')]
-      .map((el) => el.dataset.muscleGroup));
-    $('#tWeek').innerHTML = head + '<h4>原一级部位统计</h4>' + rows +
-      muscleWeekHtml(muscleParticipation(sessions), opened);
+      ? '<p class="weektotal">' + DOSE_PERIODS[dosePeriod] + ' ' + days + ' 练 · 已完成 ' + totalSets +
+        ' 组 · 实际容量 ' + fmtVol(totalVol) + '</p>'
+      : '<p class="weekhint">此窗口还没有已完成的工作组</p>';
+    const el = $('#tWeek');
+    const openGroups = new Set([...el.querySelectorAll('[data-muscle-group][open]')].map((node) => node.dataset.muscleGroup));
+    const openMuscles = new Set([...el.querySelectorAll('[data-dose-muscle][open]')].map((node) => node.dataset.doseMuscle));
+    const openTrends = new Set([...el.querySelectorAll('[data-dose-trend][open]')].map((node) => node.dataset.doseTrend));
+    const legacyOpen = $('[data-dose-legacy]', el)?.open;
+    el.innerHTML = muscleWeekHtml(stats, openGroups, openMuscles, openTrends) +
+      '<details data-dose-legacy' + (legacyOpen ? ' open' : '') + '><summary>原一级部位统计</summary>' +
+      '<p class="muted">沿用旧导航归属与容量口径。</p>' + head + rows + '</details>';
+    if (bodyDosePart) showMuscleDetail($('#bodyMuscleDetail'), bodyDosePart, stats, DOSE_PERIODS[dosePeriod]);
   }
+
+  $('#tWeek').addEventListener('change', (e) => {
+    if (e.target.id !== 'dosePeriod' || !own(DOSE_PERIODS, e.target.value)) return;
+    dosePeriod = e.target.value;
+    renderWeek();
+    $('#dosePeriod').focus();
+  });
+
+  function trainingDoseTrend(archive, id, asOf = todayKey) {
+    const [weekStart] = doseWindow('week', asOf);
+    const monday = dayNum(weekStart);
+    const sessions = doseSessions(archive, [fromDayNum(monday - 49), asOf]);
+    const weeks = Array.from({ length: 8 }, () => []);
+    for (const pair of sessions) weeks[7 + Math.floor((dayNum(pair[0]) - monday) / 7)].push(pair);
+    return weeks.map((entries, i) => {
+      const start = monday + (i - 7) * 7;
+      const stats = calculateTrainingDose(entries);
+      return { start: fromDayNum(start), end: fromDayNum(start + 6), current: i === 7, model: stats.doseModelVersion,
+        total: stats.total, resistance: stats.types.resistance, coverage: stats.mappingCoverage,
+        pending: stats.unresolvedGroups[MUSCLE_BY_ID.get(id).group],
+        dose: stats.total ? stats.muscles[id].dose : null,
+        primary: stats.muscles[id].primary, secondary: stats.muscles[id].secondary };
+    });
+  }
+
+  function doseTrendHtml(rows, id) {
+    const max = Math.max(1, ...rows.map((row) => row.dose ?? 0));
+    const label = MUSCLE_BY_ID.get(id).label;
+    const bars = rows.map((row, i) => {
+      const x = i * 32 + 9;
+      if (row.dose === null) return '<path d="M' + x + ' 73h12" stroke="var(--muted)" stroke-dasharray="2 2"/>';
+      const height = Math.max(2, 62 * row.dose / max);
+      return '<rect x="' + x + '" y="' + (74 - height) + '" width="14" height="' + height + '" rx="2" fill="#3b6fe0"' +
+        (row.current ? ' opacity=".6"' : '') + '/>';
+    }).join('');
+    const chart = rows.some((row) => row.total) ?
+      '<svg class="dose-trend" viewBox="0 0 256 80" width="256" role="img" aria-label="' + label +
+      ' 最近8周折算组趋势，虚线代表缺失记录，浅色代表本周">' + bars + '</svg>' : '';
+    return chart + '<ul class="muscle-breakdown">' + rows.map((row) =>
+      '<li><b>' + row.start.slice(5) + ' 至 ' + row.end.slice(5) + (row.current ? '（当前周，未完整）' : '') + '</b> · ' +
+      (row.dose === null ? '暂无已完成记录' : doseNum(row.dose) + ' 已分类折算组 · 主要 ' + row.primary +
+        ' · 次要 ' + row.secondary + ' · 抗阻 ' + row.resistance + ' 组 · 映射覆盖 ' + coverageText(row.coverage) +
+        (row.pending ? ' · 同部位另有 ' + row.pending + ' 组待细分' : '')) + '</li>').join('') + '</ul>';
+  }
+
+  document.addEventListener('toggle', (e) => {
+    const el = e.target;
+    if (!(el instanceof HTMLDetailsElement) || !el.open || !MUSCLE_BY_ID.has(el.dataset.doseTrend)) return;
+    const id = el.dataset.doseTrend;
+    el.lastElementChild.innerHTML = doseTrendHtml(trainingDoseTrend(state.sessions, id), id);
+  }, true);
 
   /* ---- 人体图 ---- */
   function lastTrainedPart(part) {
@@ -2991,6 +3286,7 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
   }
 
   function renderRecovery() {
+    const doseDetail = $('#bodyMuscleDetail');
     const info = {};
     PARTS.forEach((p) => {
       const d = lastTrainedPart(p);
@@ -3013,7 +3309,7 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
       lastTxt = '上次训练 ' + lastRow[0].slice(5).replace('-', '/') + ' · ' +
         (dd === 0 ? '今天' : dd + ' 天前');
     }
-    lastTxt += ' · 点部位查看本周肌群参与并筛选动作';
+    lastTxt += ' · 点部位查看所选统计窗口的肌群详情';
     const list = PARTS.map((p) => {
       const r = info[p];
       const t = r.days === null ? '未记录' : r.days === 0 ? '今天' : r.days === 1 ? '昨天' : r.days + ' 天前';
@@ -3032,13 +3328,20 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
         '<span><i style="background:#e5484d"></i>需要休息</span>' +
       '</div>' +
       '<div class="rgrid">' + list + '</div><div class="muscle-summary" id="bodyMuscleDetail"></div>';
+    if (doseDetail) $('#bodyMuscleDetail').replaceWith(doseDetail);
   }
 
-  function showMuscleDetail(el, part, sessions) {
+  function showMuscleDetail(el, part, stats, title) {
     if (!el || !PARTS.includes(part)) return;
-    const stats = muscleParticipation(sessions);
-    el.innerHTML = '<h4>' + part + ' · ' + (el.id === 'bodyMuscleDetail' ? '本周' : '当日') +
-      (part === '有氧' ? '有氧' : '肌群参与') + '</h4>' + muscleBreakdown(part, stats);
+    const group = stats.groups[part];
+    el.innerHTML = '<h4>' + part + ' · ' + title + '</h4>' +
+      (stats.total && group ? '<p>已分类折算 ' + doseNum(group.dose) + ' 组 · ' + participationText(group) + '</p>' : '') +
+      muscleBreakdown(part, stats, { average: title === DOSE_PERIODS.days28 });
+  }
+
+  function renderBodyDoseDetail() {
+    const stats = calculateTrainingDose(doseSessions(state.sessions, doseWindow(dosePeriod)));
+    showMuscleDetail($('#bodyMuscleDetail'), bodyDosePart, stats, DOSE_PERIODS[dosePeriod]);
   }
 
   /* ---- 动作趋势 ---- */
@@ -3068,6 +3371,11 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
     const history = performanceHistory(it);
     $('#mTitle').textContent = it.name;
     $('#tModal').hidden = false;
+    const recent = history.slice(-8).map(({ date }) => [date, {
+      items: state.sessions[date].items.filter((item) => item.name === it.name && item.unit === unit && item.assist === assist),
+    }]);
+    $('#mDose').innerHTML = recent.length ? '<details class="muscle-summary"><summary>最近记录的动作计量</summary>' +
+      doseActionsHtml(calculateTrainingDose(recent)) + '</details>' : '';
     // 计时和无外部负重的次数记录仍可查看实际组，但没有 e1RM 曲线。
     const scored = unit === '次' ? history.flatMap(({ date, sets }) => {
       if (assist) {
@@ -3934,7 +4242,8 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
   $('#tBody').addEventListener('click', (e) => {
     const mp = e.target.closest('[data-part]');
     if (mp) {
-      showMuscleDetail($('#bodyMuscleDetail'), mp.dataset.part, weekSessions());
+      bodyDosePart = mp.dataset.part;
+      renderBodyDoseDetail();
       selectPart(mp.dataset.part);
     }
   });
@@ -3942,7 +4251,8 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
   $('#tDay').addEventListener('click', (e) => {
     const mp = e.target.closest('[data-part]');
     if (mp) {
-      showMuscleDetail($('#dayMuscleDetail'), mp.dataset.part, [cur()]);
+      const stats = calculateTrainingDose(selKey <= todayKey ? [[selKey, cur()]] : []);
+      showMuscleDetail($('#dayMuscleDetail'), mp.dataset.part, stats, '当日');
       selectPart(mp.dataset.part);
       return;
     }
@@ -4278,7 +4588,10 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
       if (!isFinite(n)) return;
       set[2] = raw === '' ? null : Math.max(0, Math.min(10, Math.floor(n)));
       const report = $('#tDay .repcard');
-      if (done && report) report.outerHTML = reportCard(s);
+      if (done) {
+        if (report) report.outerHTML = reportCard(s);
+        renderWeek();
+      }
       persistSoon();
       return;
     }
