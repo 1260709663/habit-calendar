@@ -8,7 +8,7 @@ module.exports.run = async (t) => {
   const old = { schemaVersion: 3, sessions: { [dk(-1)]: day(60, 'constructor'), [dk(-2)]: day() } };
   const app = t.boot({ legacy: old });
   const { $, win, stored, click, goDay } = app;
-  t.eq(stored().schemaVersion, 5, '首次读取旧键时建立独立新版存档');
+  t.eq(stored().schemaVersion, 6, '首次读取旧键时建立独立新版存档');
   t.eq(stored().sessions[dk(-1)].items[0].name, 'constructor', '动作名不会命中继承的查表属性');
   t.eq(Object.keys(stored().sessions).length, 2, '特殊名称不会清空其他会话');
   const pre = $('[data-feedback="fatigue"]');

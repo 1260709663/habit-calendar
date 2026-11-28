@@ -4,7 +4,7 @@
   "private": true,
   "description": "习惯打卡 · 训练日志（单文件 PWA）",
   "scripts": {
-    "test": "node test/run.js",
+    "test": "node test/run.js && node test/a1-observation-regression.cjs habit-calendar.html",
     "deploy": "node tools/deploy.js"
   },
   "devDependencies": {

@@ -122,7 +122,8 @@ async function fetchPage(url) {
   // 3. 测试
   step(3, '跑测试');
   const t = spawnSync(process.execPath, ['test/run.js'], { cwd: ROOT, stdio: 'inherit' });
-  if (t.status !== 0) die('测试未通过，已中止发布');
+  const t2 = t.status === 0 ? spawnSync(process.execPath, ['test/a1-observation-regression.cjs', 'habit-calendar.html'], { cwd: ROOT, stdio: 'inherit' }) : { status: 1 };
+  if (t.status !== 0 || t2.status !== 0) die('测试未通过，已中止发布');
   note('测试通过');
 
   // 4. 标签

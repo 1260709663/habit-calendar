@@ -155,6 +155,15 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
 .fatigue-detail{font-size:13px;margin:8px 0;overflow-wrap:anywhere}
 .fatigue-summary select{color:inherit;background:var(--card);border:1px solid var(--line);border-radius:6px;padding:5px}
 .fatigue-summary .rrow{background:transparent;border:0;width:100%;text-align:left;font:inherit}
+.a1sheet{width:min(640px,100%)}
+.a1sheet details{margin:8px 0;border-top:1px solid var(--line);padding-top:6px}
+.a1sheet summary{cursor:pointer;font-weight:600;padding:5px 0}
+.a1sheet p{margin:5px 0;overflow-wrap:anywhere}
+.a1grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px;margin:8px 0}
+.a1grid label{display:grid;gap:3px;font-size:13px}
+.a1sheet input:not([type=checkbox]),.a1sheet select{min-width:0;max-width:100%;background:var(--card);color:inherit;border:1px solid var(--line);border-radius:6px;padding:6px}
+.a1actions{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:8px 0}
+.a1line{padding:7px 0;border-bottom:1px solid var(--line)}
 .weektotal{margin:0 0 8px;font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
 .weekhint{color:var(--muted);font-size:12px;margin:8px 0 0}
 .dayp{padding:16px;min-width:0}
@@ -463,6 +472,9 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
           <div class="legend" id="tLegend"></div>
         </section>
         <section class="card-panel week">
+          <div class="dose-main"><h3>训练建议</h3><button class="mini" id="a1Open" type="button">查看 A1</button></div>
+        </section>
+        <section class="card-panel week">
           <h3>训练量统计</h3>
           <div id="tWeek"></div>
         </section>
@@ -585,6 +597,15 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
           <button type="submit" class="mini" value="future">仅保存为未来默认</button>
         </div>
       </form>
+    </div>
+
+    <div class="modal" id="a1Modal" hidden>
+      <section class="sheet a1sheet" role="dialog" aria-modal="true" aria-labelledby="a1Title">
+        <button class="mclose" id="a1Close" type="button" aria-label="关闭">✕</button>
+        <h3 id="a1Title">训练建议 · A1</h3>
+        <p id="a1Message" role="status"></p>
+        <div id="a1Panel"></div>
+      </section>
     </div>
 
     <div class="restbar" id="restBar" hidden>
@@ -1300,7 +1321,7 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
      每次改动存档结构就把 SCHEMA +1，并在 MIGRATIONS 里补一步。
      没有 schemaVersion 的旧存档一律视为 1。 */
   // 同一存档键继续参与跨标签版本检查。旧版读到较新 schema 会暂停写入。
-  const SCHEMA = 5;
+  const SCHEMA = 6;
   const isRecord = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
   const own = (obj, key) => Object.prototype.hasOwnProperty.call(obj, key);
   const validPlanId = (id) => typeof id === 'string' && /^[A-Za-z0-9_-]{1,20}$/.test(id) && !own(Object.prototype, id);
@@ -1513,6 +1534,123 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
     });
   }
 
+  const A1_VERSION = 1;
+  const A1_GOALS = { hypertrophy: '增肌', strength: '力量', maintain: '维持', conditioning: '综合体能' };
+  const A1_PRIORITIES = { maintain: '维持', normal: '正常发展', priority: '优先发展' };
+  const A1_TOLERANCE = { clear: '已核查，无已知相关不良变化', concern: '存在相关不良变化或限制', unknown: '未知' };
+  const A1_STATES = ['accepted', 'modified', 'rejected', 'applied', 'executed', 'reviewed', 'stale', 'cancelled'];
+  const A1_TYPES = {
+    hold: '维持计划', progress_reps: '优先复核次数进阶', progress_load: '负重进阶', reduce_assistance: '降低辅助',
+    review_load: '复核当前难度', add_set_candidate: '增加 1 个计划工作组', remove_set_candidate: '减少 1 个计划工作组',
+    review_volume: '复核训练量', review_tolerance: '复核动作耐受', review_deload: '复核整体训练压力',
+    observe_pending_change: '观察现有调整', insufficient_data: '信息不足', stale: '建议已失效',
+  };
+
+  const adaptiveEmpty = () => ({ version: A1_VERSION, profile: null, exerciseTargets: {}, restrictions: {}, weekConfirmations: {}, decisions: {} });
+  const a1Int = (v, min, max) => Number.isInteger(v) && v >= min && v <= max;
+  const a1Number = (v) => typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= MAX_SET_VALUE;
+  const a1Text = (v, max) => typeof v === 'string' && v.length > 0 && v.length <= max && !/[\x00-\x1f\x7f]/.test(v);
+  const a1Key = (v, options) => typeof v === 'string' && own(options, v);
+  const a1Optional = (v, check) => v == null || check(v);
+  const a1Rir = (v) => Array.isArray(v) && v.length === 2 && v.every((x) => a1Int(x, 0, 10)) && v[0] <= v[1];
+  const a1Stamp = (r) => isRecord(r) && a1Int(r.revision, 1, Number.MAX_SAFE_INTEGER) &&
+    a1Int(r.updatedAt, 0, Number.MAX_SAFE_INTEGER);
+  const a1Fingerprint = (v) => typeof v === 'string' && /^[0-9a-f]{16}$/.test(v);
+
+  function a1IdentityValid(key) {
+    if (typeof key !== 'string' || !key.startsWith('a:') || key.length > 2048) return false;
+    try {
+      const v = JSON.parse(key.slice(2));
+      if (!Array.isArray(v) || v.length !== 6 || !a1Text(v[0], 240) || !['次', '分', '秒'].includes(v[1]) ||
+        typeof v[2] !== 'boolean' || !['standard', 'timed', 'composite'].includes(v[3]) ||
+        !['external', 'assist', 'bodyweight', 'unknown', 'special'].includes(v[4]) || !Array.isArray(v[5])) return false;
+      const variants = new Set();
+      return v[5].every((row) => {
+        if (!Array.isArray(row) || row.length !== 2 || !a1Key(row[0], VARIANT_OPTIONS) ||
+          !a1Key(row[1], VARIANT_OPTIONS[row[0]].values) || variants.has(row[0])) return false;
+        variants.add(row[0]);
+        return true;
+      }) && 'a:' + JSON.stringify(v) === key && JSON.stringify([...v[5]].sort()) === JSON.stringify(v[5]);
+    } catch { return false; }
+  }
+
+  function validateAdaptive(raw) {
+    if (raw === undefined) return adaptiveEmpty();
+    const fail = () => { throw new Error('A1 配置或决策历史结构异常，原始数据需要保留'); };
+    if (!isRecord(raw) || raw.version !== A1_VERSION ||
+      Object.keys(raw).some((key) => !own(adaptiveEmpty(), key))) fail();
+    const stamp = (r, rule) => a1Stamp(r) && own(r, 'value') && Object.keys(r).every((k) =>
+      ['revision', 'updatedAt', 'value'].includes(k)) && (r.value === null || rule(r.value));
+    const fields = (v, keys) => isRecord(v) && Object.keys(v).every((k) => keys.includes(k));
+    const containers = [
+      ['exerciseTargets', a1IdentityValid, (v) => fields(v, ['groups','reps','rir','method','step','levels','goal','comparable','planReviewed','plannedWeight']) &&
+        a1Optional(v.groups, (x) => a1Int(x, 1, MAX_NEW_SETS)) &&
+        a1Optional(v.reps, (x) => Array.isArray(x) && x.length === 2 && x.every((n) => a1Int(n, 1, MAX_SET_VALUE)) && x[0] <= x[1]) &&
+        a1Optional(v.rir, a1Rir) && a1Optional(v.method, (x) => ['double','manual'].includes(x)) &&
+        a1Optional(v.step, (x) => a1Number(x) && x > 0) && a1Optional(v.levels, (x) =>
+          Array.isArray(x) && x.length <= 100 && x.every(a1Number) && new Set(x).size === x.length) &&
+        a1Optional(v.goal, (x) => ['develop','maintain'].includes(x)) &&
+        a1Optional(v.comparable, (x) => typeof x === 'boolean') && a1Optional(v.planReviewed, (x) => typeof x === 'boolean') &&
+        a1Optional(v.plannedWeight, a1Number)],
+      ['restrictions', a1IdentityValid, (v) => fields(v, ['tolerance','blocked','sites','checkedOn']) &&
+        a1Key(v.tolerance, A1_TOLERANCE) && typeof v.blocked === 'boolean' && validDayKey(v.checkedOn) &&
+        Array.isArray(v.sites) && v.sites.length <= 12 && v.sites.every((s) => a1Text(s, SITE_LIMIT))],
+      ['weekConfirmations', (key) => validDayKey(key) && weekRange(key)[0] === key, (v) =>
+        fields(v, ['status','fingerprint']) && ['complete','rest'].includes(v.status) && a1Fingerprint(v.fingerprint)],
+    ];
+    if (raw.profile != null && !stamp(raw.profile, (p) =>
+      fields(p, ['goal','musclePriorities','plannedSessionsPerWeek','sessionTimeBudget','targetRir']) &&
+      a1Optional(p.goal, (v) => a1Key(v, A1_GOALS)) &&
+      a1Optional(p.musclePriorities, (v) => isRecord(v) && Object.entries(v).every(([id, priority]) =>
+        MUSCLE_BY_ID.has(id) && a1Key(priority, A1_PRIORITIES))) &&
+      a1Optional(p.plannedSessionsPerWeek, (n) => a1Int(n, 1, 21)) &&
+      a1Optional(p.sessionTimeBudget, (n) => a1Int(n, 1, 720)) && a1Optional(p.targetRir, a1Rir))) fail();
+    const out = { ...adaptiveEmpty(), profile: raw.profile ?? null };
+    for (const [key, validKey, rule] of containers) {
+      if (!own(raw, key)) continue;
+      if (!isRecord(raw[key]) || Object.entries(raw[key]).some(([id, r]) => !validKey(id) || !stamp(r, rule))) fail();
+      out[key] = Object.fromEntries(Object.entries(raw[key]));
+    }
+    if (own(raw, 'decisions')) {
+      if (!isRecord(raw.decisions) || Object.entries(raw.decisions).some(([id, r]) => !validateAdaptiveDecision(id, r))) fail();
+      out.decisions = Object.fromEntries(Object.entries(raw.decisions));
+    }
+    return out;
+  }
+
+  function validateAdaptiveDecision(id, record) {
+    if (!a1Stamp(record) || !/^a1-[0-9a-f]{16}$/.test(id) || !A1_STATES.includes(record.status) ||
+      record.version !== A1_VERSION || record.id !== id || !a1Key(record.kind, A1_TYPES) ||
+      Object.keys(record).some((k) => !['id','version','kind','status','revision','updatedAt','target','basis','plan',
+        'changes','original','manual','applied','execution','review','conflict','intent'].includes(k))) return false;
+    const { target, changes, applied, execution, review } = record;
+    if (!isRecord(target) || !validDayKey(target.date) || !validPlanId(target.type) || !['A','B'].includes(target.ab) ||
+      !a1Fingerprint(record.basis) || !a1Fingerprint(record.plan) || !Array.isArray(changes) || changes.length > 1000 ||
+      !changes.every((c) => isRecord(c) && a1Int(c.index, 0, 100000) && a1IdentityValid(c.identity) &&
+        ['add','remove','weight'].includes(c.op) && (c.op === 'weight' ? a1Number(c.value) : a1Int(c.value, 1, MAX_NEW_SETS)) &&
+        Object.keys(c).every((key) => ['index','identity','op','value'].includes(key)))) return false;
+    if (!Array.isArray(record.original) || record.original.length !== changes.length ||
+      !record.original.every((entry, i) => isRecord(entry) && entry.identity === changes[i].identity &&
+        entry.index === changes[i].index && Array.isArray(entry.sets) && a1Int(entry.sets.length, 1, MAX_NEW_SETS) &&
+        entry.sets.every((s) => Array.isArray(s) && s.length === 5 && a1Number(s[0]) && a1Number(s[1]) && s[1] > 0 &&
+          (s[2] === null || a1Int(s[2], 0, 10)) && typeof s[3] === 'boolean' && s[4] === false))) return false;
+    if (new Set(changes.map((c) => c.index)).size !== changes.length || Object.keys(target).length !== 3 ||
+      !a1Optional(record.manual, (v) => typeof v === 'boolean') || !a1Optional(record.conflict, (v) => typeof v === 'boolean')) return false;
+    if (applied != null && (!isRecord(applied) || !['session','template','target'].includes(applied.scope) ||
+      !a1Int(applied.at, 0, Number.MAX_SAFE_INTEGER) || !a1Fingerprint(applied.result) ||
+      !Array.isArray(applied.expected) || applied.expected.length !== changes.length ||
+      !applied.expected.every((value) => isRecord(value) && a1IdentityValid(value.identity) && a1Int(value.groups, 1, MAX_NEW_SETS) &&
+        Array.isArray(value.weights) && value.weights.length === value.groups && value.weights.every(a1Number)))) return false;
+    if (execution != null && (!isRecord(execution) || !validDayKey(execution.date) ||
+      !a1Int(execution.at, 0, Number.MAX_SAFE_INTEGER) || !a1Fingerprint(execution.fingerprint) || !applied)) return false;
+    if (review != null && (!isRecord(review) || !a1Int(review.at, 0, Number.MAX_SAFE_INTEGER) ||
+      typeof review.early !== 'boolean' || !execution)) return false;
+    if (record.intent != null && (!isRecord(record.intent) || !['session','template','target'].includes(record.intent.scope) ||
+      !a1Optional(record.intent.templatePlan, a1Fingerprint))) return false;
+    return (!['applied','executed','reviewed'].includes(record.status) || Boolean(applied)) &&
+      (!['executed','reviewed'].includes(record.status) || Boolean(execution)) && (record.status !== 'reviewed' || Boolean(review));
+  }
+
   const MIGRATIONS = {
     // 1 -> 2：item 增加 unit / also / assist，根增加 overrides
     2: (d) => {
@@ -1556,6 +1694,8 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
     },
     // 4 -> 5：分类为可选快照。历史缺失映射则读取固定 v1 建议。
     5: () => {},
+    // 5 -> 6：单独建立 A1 配置，不从旧训练推断目标、耐受状态或已处理建议。
+    6: (d) => { if (!own(d, 'adaptive')) d.adaptive = adaptiveEmpty(); },
   };
 
   function migrate(raw) {
@@ -1767,8 +1907,14 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
         if (PARTS.indexOf(d.overrides[k]) !== -1) overrides[k] = d.overrides[k];
       });
     }
+    let adaptive;
+    try { adaptive = validateAdaptive(d?.adaptive); } catch (err) {
+      if (!importing) throw err;
+      issues.adaptive = 1;
+      adaptive = adaptiveEmpty();
+    }
     return { schemaVersion: SCHEMA, plan: plan, abOn: abOn, overrides: overrides, sessions: sessions,
-      exercises: exercises, templates: templates, exerciseMappings };
+      exercises: exercises, templates: templates, exerciseMappings, adaptive };
   }
 
   let trainingRaw = null;
@@ -2098,11 +2244,7 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
   }
 
   function previousSetsText(it, last) {
-    const text = summaryOf(last.sets, it.unit, it.assist, it.assist ? String : fmtW);
-    if (it.unit !== '次') return text;
-    const w = last.best[0];
-    if (it.assist) return text + (w > 0 ? '，可试 ' + Math.max(0, w - 2.5) + 'kg（减辅助）' : '');
-    return text + (w > 0 ? '，可试 ' + (w + 2.5) + 'kg' : '，试试多 1 次');
+    return summaryOf(last.sets, it.unit, it.assist, it.assist ? String : fmtW);
   }
 
   function assistPR(sets, hist) {
@@ -3665,6 +3807,986 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
     showMuscleDetail($('#bodyMuscleDetail'), bodyDosePart, stats, DOSE_PERIODS[dosePeriod]);
   }
 
+  /* ---- A1 只读建议 ---- */
+  function a1Canonical(v) {
+    if (Array.isArray(v)) return v.map(a1Canonical);
+    if (!isRecord(v)) return v;
+    return Object.fromEntries(Object.keys(v).sort().map((k) => [k, a1Canonical(v[k])]));
+  }
+
+  function a1Hash(value) {
+    const text = JSON.stringify(a1Canonical(value));
+    let a = 0x811c9dc5, b = 0x9e3779b9;
+    for (let i = 0; i < text.length; i++) {
+      const code = text.charCodeAt(i);
+      a = Math.imul(a ^ code, 0x01000193);
+      b = Math.imul(b ^ code, 0x5bd1e995);
+    }
+    return (a >>> 0).toString(16).padStart(8, '0') + (b >>> 0).toString(16).padStart(8, '0');
+  }
+
+  function adaptiveIdentity(item) {
+    const mapping = mappingOf(item);
+    const mode = doseActionMode(item, mapping);
+    const load = mode.conflict || mode.countMode !== 'standard' || mode.unit !== '次' ? 'special'
+      : item.assist ? 'assist' : workSets(item).some((set) => set[0] > 0) ? 'external'
+        : mode.variant.equipment === 'bodyweight' ? 'bodyweight' : 'unknown';
+    const key = 'a:' + JSON.stringify([item.name, mode.unit, !!item.assist, mode.countMode, load, Object.entries(mode.variant).sort()]);
+    return { key, load, mode, mapping };
+  }
+
+  function a1PlanFingerprint(session) {
+    return a1Hash([session.type, session.ab || 'A', session.items.map((it) =>
+      [adaptiveIdentity(it).key, it.part, mappingSnapshot(it), it.sets, it.warm || 0])]);
+  }
+
+  function a1HistoryRows(archive, asOf, before) {
+    const end = toKey(new Date(asOf));
+    return Object.entries(archive.sessions).filter(([key, s]) => key < before &&
+      (key < end || (key === end && validTrainingTime(s.endAt) && s.endAt <= asOf)) &&
+      !(validTrainingTime(s.endAt) && s.endAt > asOf) && !(validTrainingTime(s.startAt) && s.startAt > asOf))
+      .sort(([a], [b]) => b.localeCompare(a));
+  }
+
+  function a1Evidence(history, item, identity) {
+    return history.flatMap(([date, session]) => {
+      const same = session.items.filter((it) => it.name === item.name &&
+        (it.unit || '次') === identity.mode.unit && !!it.assist === !!item.assist);
+      const exact = same.filter((it) => adaptiveIdentity(it).key === identity.key);
+      // 一个日期下的重复身份或混合变式无法证实是同一个执行位置。
+      if (same.length > 1 && same.some((it) => completedWorkSets(it).length)) {
+        return [{ date, status: 'ambiguous', planned: null, actual: [], weight: null }];
+      }
+      if (exact.length !== 1) return [];
+      const planned = workSets(exact[0]);
+      const actual = performanceSets(exact[0]);
+      if (!actual.length && !completedWorkSets(exact[0]).length) return [];
+      const mixed = new Set(actual.map((set) => set[0])).size > 1;
+      return [{ date, status: mixed ? 'mixed' : actual.length !== planned.length ? 'incomplete' : 'recorded',
+        planned: planned.length, actual, weight: mixed || !actual.length ? null : actual[0][0] }];
+    });
+  }
+
+  function a1Week(archive, monday) {
+    const sunday = fromDayNum(dayNum(monday) + 6);
+    const entries = doseSessions(archive.sessions, [monday, sunday]).sort(([a], [b]) => a.localeCompare(b));
+    const stats = calculateTrainingDose(entries);
+    const fingerprint = a1Hash(entries.filter(([, s]) => s.items.length || s.startAt || s.endAt).map(([d, s]) =>
+      [d, s.type, s.ab, s.startAt, s.endAt, a1PlanFingerprint(s)]));
+    const confirmation = archive.adaptive?.weekConfirmations[monday]?.value;
+    const confirmed = confirmation?.fingerprint === fingerprint &&
+      ((confirmation.status === 'complete' && stats.total > 0) || (confirmation.status === 'rest' && !stats.total));
+    return { monday, sunday, stats, fingerprint, status: confirmed ? confirmation.status : confirmation ? 'stale' : 'unknown',
+      observed: stats.total > 0 || Boolean(confirmed) };
+  }
+
+  function adaptiveBaseline(archive, reference) {
+    const monday = dayNum(weekRange(reference)[0]);
+    const weeks = [4, 3, 2, 1].map((i) => a1Week(archive, fromDayNum(monday - 7 * i)));
+    const median = (sorted) => (sorted[Math.floor((sorted.length - 1) / 2)] + sorted[Math.floor(sorted.length / 2)]) / 2;
+    const summarize = (key, id, part) => {
+      const sequence = weeks.map((week) => week.observed ? week.stats[key][id].dose : null);
+      const observed = sequence.filter((v) => v !== null).sort((a, b) => a - b);
+      const center = observed.length >= 3 ? median(observed) : null;
+      return { sequence, count: observed.length, median: center,
+        mad: center === null ? null : median(observed.map((v) => Math.abs(v - center)).sort((a, b) => a - b)),
+        min: observed[0] ?? null, max: observed.at(-1) ?? null,
+        pending: weeks.map((w) => w.stats.unresolvedGroups[part]) };
+    };
+    return { weeks, confirmed: weeks.filter((w) => ['complete','rest'].includes(w.status)).length,
+      muscles: Object.fromEntries(MUSCLES.map(([id,,part]) => [id, summarize('muscles', id, part)])),
+      groups: Object.fromEntries(F_PARTS.map((p) => [p, summarize('groups', p, p)])) };
+  }
+
+  function a1Tolerance(archive, restriction, history) {
+    const sites = restriction?.sites || [];
+    const observations = [];
+    if (sites.length) {
+      for (const [date, session] of history) {
+        if (date < restriction.checkedOn) continue;
+        const f = normalizeFeedback(session.feedback);
+        for (const row of painComparisons(f.pre, f.post)) if (sites.includes(row.site)) observations.push({ date, ...row });
+      }
+    }
+    const repeatedlyPositive = sites.some((site) => new Set(observations
+      .filter((r) => r.site === site && (r.pre > 0 || r.post > 0)).map((r) => r.date)).size >= 2);
+    const worsening = observations.some((r) => r.delta > 0);
+    return { blocked: !!restriction?.blocked, status: restriction?.tolerance || 'unknown', observations, worsening, repeatedlyPositive,
+      concern: restriction?.tolerance === 'concern' || worsening || repeatedlyPositive };
+  }
+
+  function a1FatigueEvidence(archive, history, asOf, reference) {
+    const recent = history.filter(([d, s]) => dayNum(reference) - dayNum(d) <= 7 && hasCompletedWork(s)).slice(0, 3);
+    const entries = recent.map(([date, s]) => {
+      const baseline = fatigueObservations(archive.sessions, asOf, date).baseline;
+      return { date, score: normalizeFeedback(s.feedback).pre.fatigue, baseline: baseline.median, delta: baseline.delta };
+    });
+    const elevated = entries.length === 3 && entries.every((r) => r.score !== null) &&
+      entries.some((r, i) => i > 0 && r.delta >= 2 && entries[i - 1].delta >= 2);
+    return { elevated, entries };
+  }
+
+  function a1SetProfile(row, groups, weight) {
+    return Boolean(row?.status === 'recorded' && row.actual.length === groups &&
+      (weight === undefined || row.weight === weight) && row.actual.every((x) => x[2] !== null && rirBin(x[2]) !== 'unknown'));
+  }
+
+  function a1ProgressionLevel(identity, target, weight, increase) {
+    const direction = (identity.load === 'assist' ? -1 : 1) * (increase ? 1 : -1);
+    const levels = (target.levels || []).filter((n) => (n - weight) * direction > 0 && (n > 0 || identity.load === 'assist'))
+      .sort((a, b) => direction * (a - b));
+    if (levels.length) return levels[0];
+    if (!increase || !target.step || target.levels?.length) return null;
+    const next = Math.round((weight + direction * target.step) * 1e8) / 1e8;
+    if (next === 0 && identity.load === 'assist') return null;
+    return a1Number(next) && (next - weight) * direction > 0 ? next : null;
+  }
+
+  function a1ActivelyChanging(archive, identity, omit) {
+    return Object.values(archive.adaptive.decisions).some((r) => r.id !== omit &&
+      (['accepted','modified','applied','executed'].includes(r.status) || (r.conflict && !!r.applied && !r.review)) &&
+      r.changes.some((c) => c.identity === identity));
+  }
+
+  function a1PerAction(archive, ctx, session, item, index, history, baseline, fatigue, counts) {
+    const identity = adaptiveIdentity(item);
+    const key = identity.key;
+    const profile = archive.adaptive.profile?.value || {};
+    const target = archive.adaptive.exerciseTargets[key]?.value || {};
+    const rest = archive.adaptive.restrictions[key]?.value;
+    const tolerance = a1Tolerance(archive, rest, ctx.preTraining === false ? history :
+      [...(archive.sessions[ctx.date]?.feedback && ctx.date <= toKey(new Date(ctx.asOf)) ? [[ctx.date, session]] : []), ...history]);
+    const evidence = a1Evidence(history, item, identity).slice(0, 4);
+    const planned = workSets(item);
+    const weight = planned[0]?.[0];
+    const targetRir = target.rir || profile.targetRir;
+    const targetReps = target.reps;
+    const mapping = identity.mapping;
+    const primary = mapping.muscles.primary;
+    const validIdentity = a1IdentityValid(key);
+    let decline = false;
+    const result = (type, reason, change, extra = {}) => ({
+      type, reason, identity: key, name: item.name, index, validIdentity, evidence, tolerance, targetRir, targetReps, decline,
+      changes: change ? [{ index, identity: key, ...change }] : [], ...extra,
+    });
+    if (!validIdentity || counts.get(key) !== 1) return result('insufficient_data', '计划动作未能唯一识别。');
+    if (tolerance.blocked) return result('review_tolerance', '用户已限制此动作，暂停相关进阶。');
+    if (identity.load === 'special') return result('hold', '保留特殊计量记录，请按原计量方式人工调整。');
+    if (!target.comparable) return result('insufficient_data', '请先核查相同名称与记录变式的实际执行条件。');
+    if (!['assist', 'external', 'bodyweight'].includes(identity.load)) return result('insufficient_data', '目前无法确认零负重记录的计量方式。');
+    if (!target.groups || !targetReps || !targetRir || !target.method || (!target.goal && !profile.goal)) {
+      return result('insufficient_data', '需要明确进阶方式、目标、目标组数、次数及 RIR 范围。');
+    }
+    const [minRep, maxRep] = targetReps, [minRir, maxRir] = targetRir;
+    const latest = evidence[0];
+    const latest3 = evidence.slice(0, 3);
+    const comparableThree = latest3.length === 3 && latest3.every((r) => a1SetProfile(r, target.groups, latest.weight)) &&
+      latest3.slice(1).every((r) => r.actual.every((x, i) => x[2] === latest.actual[i][2]));
+    const reps = latest3.map((r) => r.actual.reduce((sum, x) => sum + x[1], 0));
+    decline = comparableThree && reps[0] < reps[1] && reps[1] < reps[2];
+    if (a1ActivelyChanging(archive, key, ctx.omit)) {
+      return result(tolerance.concern ? 'review_tolerance' : 'observe_pending_change',
+        tolerance.concern ? '有尚待核查的相关耐受变化，可提前复核已处理调整。' : '已有待应用、待执行或观察中的相关调整。');
+    }
+    if (!planned.length || planned.some((x) => x[0] !== weight) || latest?.status === 'mixed') {
+      return result('review_load', '当前计划或最近执行使用混合负重，请核查顶组和回退组。');
+    }
+    if (planned.length !== target.groups) return result('review_load', '当前计划工作组数与明确目标不一致。');
+    if (target.plannedWeight != null && target.plannedWeight !== weight) return result('review_load', '当前计划负重与已保存的长期参考负重不同。');
+    if (!latest || !a1SetProfile(latest, target.groups, weight)) {
+      const why = latest?.status === 'ambiguous' ? '最近同名记录的位置或变式歧义' : latest?.status === 'incomplete' ? '最近记录未完成全部工作组'
+        : latest?.actual.some((x) => x[2] === null) ? '最近记录缺失 RIR'
+          : latest && latest.actual.length !== target.groups ? '最近执行组数与目标不同'
+            : latest && latest.weight !== weight ? '最近负重与当前计划不同' : '缺少可比的完整执行记录';
+      return result(tolerance.concern ? 'review_tolerance' : 'insufficient_data', why + '。');
+    }
+    const fatiguedReduction = decline && (tolerance.concern || fatigue.elevated ||
+      Object.values(archive.adaptive.decisions).some((r) => r.kind === 'add_set_candidate' && r.execution &&
+        dayNum(ctx.date) - dayNum(r.execution.date) >= 0 && dayNum(ctx.date) - dayNum(r.execution.date) <= 28 &&
+        r.changes.some((c) => c.identity === key)));
+    const urgent = latest.actual.some((x) => x[1] < minRep && x[2] === 0);
+    if (urgent && !tolerance.concern) {
+      const next = a1ProgressionLevel(identity, target, weight, false);
+      return result('review_load', '最近至少一组低于次数下限且记录 RIR 0，先复核难度。',
+        tolerance.status === 'clear' && next !== null ? { op: 'weight', value: next } : null);
+    }
+    if (fatiguedReduction && planned.length > 1) return result('remove_set_candidate',
+      '持续表现下降，并有耐受、近期疲劳或增量记录，建议复核后最小减组。', { op: 'remove', value: 1 });
+    if (tolerance.concern) return result('review_tolerance', '已关联的耐受问题或疼痛记录需先核查。');
+    if (target.goal === 'maintain' || (!target.goal && profile.goal === 'maintain')) return result('hold', '当前动作目标为维持。');
+    if (target.method !== 'double') return result('hold', '已配置人工进阶。');
+    if (latest.actual.some((x) => x[1] >= minRep && x[1] < maxRep && x[2] > minRir) &&
+      latest.actual.every((x) => x[1] >= minRep && x[2] >= minRir)) {
+      return result(tolerance.status === 'clear' ? 'progress_reps' : 'review_tolerance',
+        '次数尚未达到上限且有余量，优先按实际能力尝试次数进阶。');
+    }
+    const ready = (r) => a1SetProfile(r, target.groups, weight) && r.actual.every((x) => x[1] >= maxRep && x[2] >= minRir);
+    if (ready(latest) && ready(evidence[1]) && identity.load !== 'bodyweight') {
+      if (tolerance.status !== 'clear') return result('review_tolerance', '最近两次满足表现条件，先明确耐受状态。');
+      const next = a1ProgressionLevel(identity, target, weight, true);
+      return next === null ? result('review_load', '最近两次达标，先核实实际可用的最小增量或辅助档位。')
+        : result(identity.load === 'assist' ? 'reduce_assistance' : 'progress_load',
+          '最近连续两次在相同负重、组数和目标次数下达标。', { op: 'weight', value: next });
+    }
+    const allowMuscle = primary.filter((id) => ['normal','priority'].includes(profile.musclePriorities?.[id]));
+    const reviewedDose = allowMuscle.filter((id) => baseline.weeks.filter((w) =>
+      ['complete','rest'].includes(w.status) && !w.stats.unresolvedGroups[MUSCLE_BY_ID.get(id).group]).length >= 3);
+    const stable = comparableThree && dayNum(latest.date) - dayNum(latest3[2].date) >= 14 &&
+      latest3.every((r) => r.weight === weight && r.actual.every((x, i) =>
+        x[1] === latest.actual[i][1] && x[1] >= minRep && x[2] >= minRir && x[2] <= maxRir));
+    if (stable && allowMuscle.length) {
+      if (!reviewedDose.length || !target.planReviewed || tolerance.status !== 'clear' ||
+        mapping.mappingStatus === 'unresolved' || mapping.unresolvedGroups?.length || !primary.length ||
+        fatigue.elevated || primary.some((id) => Object.values(archive.adaptive.decisions).some((r) => r.id !== ctx.omit &&
+          ['accepted','modified','applied','executed'].includes(r.status) && r.changes.some((c) =>
+            archive.sessions[r.target.date]?.items.some((it) => adaptiveIdentity(it).key === c.identity &&
+              mappingOf(it).muscles.primary.includes(id)))))) {
+        return result('review_volume', '观察到持续停滞。需核查近期计划、至少三个历史周、映射和耐受，或先处理现有调整。');
+      }
+      if (planned.length < MAX_NEW_SETS) return result('add_set_candidate',
+        '连续三次可比且相隔至少 14 天，剂量及近期执行已核查，建议只增加一组。', { op: 'add', value: 1 },
+        { muscles: reviewedDose, priority: reviewedDose.some((id) => profile.musclePriorities[id] === 'priority') });
+    }
+    return result('hold', ready(latest) ? '仅最近一次满足全部进阶条件或较早记录不可比。'
+      : '目前缺少足够的连续证据支持自动调整。');
+  }
+
+  function a1PlanningSession(session, date, asOf) {
+    return Boolean(session && date >= toKey(new Date(asOf)) && !session.startAt && !session.endAt && !session.pausedAt &&
+      !session.items.some((it) => it.sets.some((s) => s[3] === true)));
+  }
+
+  function a1Basis(archive, context, session, advice, baseline, fatigue) {
+    const selected = advice.changes.map((c) => c.identity);
+    const last = a1HistoryRows(archive, context.asOf, context.date);
+    return a1Hash([archive.abOn, archive.adaptive.profile,
+      selected.map((key) => [key, archive.adaptive.exerciseTargets[key], archive.adaptive.restrictions[key]]),
+      selected.map((key) => {
+        const it = session.items.find((i) => adaptiveIdentity(i).key === key);
+        return it ? a1Evidence(last, it, adaptiveIdentity(it)).slice(0, 4) : [];
+      }),
+      advice.type === 'add_set_candidate' ? baseline.weeks.map((w) => [w.fingerprint,w.status]) : null,
+      ['add_set_candidate','remove_set_candidate','review_deload'].includes(advice.type) ? fatigue : null,
+      advice.type, advice.tolerance?.observations || null,
+    ]);
+  }
+
+  function a1Finalize(archive, ctx, session, advice, baseline, fatigue) {
+    const target = { date: ctx.date, type: session.type, ab: session.ab || 'A' };
+    const plan = a1PlanFingerprint(session);
+    const basis = a1Basis(archive, ctx, session, advice, baseline, fatigue);
+    const id = 'a1-' + a1Hash([A1_VERSION,target,advice.type,plan,basis,advice.changes]);
+    const prior = archive.adaptive.decisions[id];
+    const original = advice.changes.map(({ index, identity }) => ({ index, identity,
+      sets: workSets(session.items[index]).map((x) => [x[0],x[1],x[2] ?? null,x[3] === true,false]) }));
+    return { ...advice, id, adaptiveDecisionVersion: A1_VERSION, target, plan, basis, original, asOf: ctx.asOf,
+      canApply: Boolean(advice.changes.length && a1PlanningSession(session, ctx.date, ctx.asOf) && !prior?.applied &&
+        !['rejected','cancelled','stale'].includes(prior?.status)), prior: prior?.status || null };
+  }
+
+  function calculateAdaptiveAdvice(archive, context) {
+    const { asOf, date } = context;
+    const baseline = adaptiveBaseline(archive, date);
+    const history = a1HistoryRows(archive, asOf, date);
+    const fatigue = a1FatigueEvidence(archive, history, asOf, date);
+    const session = archive.sessions[date];
+    if (!session?.items.length) return { adaptiveDecisionVersion: A1_VERSION, asOf, baseline, fatigue, advice: [] };
+    const counts = new Map();
+    for (const it of session.items) {
+      const key = adaptiveIdentity(it).key;
+      counts.set(key, (counts.get(key) || 0) + 1);
+    }
+    const rows = session.items.map((item, i) => a1PerAction(archive, context, session, item, i, history, baseline, fatigue, counts));
+    const advances = rows.some((r) => ['progress_load','reduce_assistance','progress_reps'].includes(r.type));
+    const add = rows.filter((r) => r.type === 'add_set_candidate').sort((a, b) => Number(!!b.priority) - Number(!!a.priority))[0];
+    const priority = (r) => [['review_tolerance','review_deload'], ['review_load','remove_set_candidate'],
+      ['progress_load','reduce_assistance','progress_reps'], ['observe_pending_change','add_set_candidate'], ['review_volume']]
+      .findIndex((types) => types.includes(r.type));
+    const limited = rows.map((r) => r.type === 'add_set_candidate' && (advances || r !== add)
+      ? { ...r, type: 'review_volume', changes: [], reason: advances ? '有动作级进阶机会，优先处理后再复核增组。' : '每次只考虑一个增组动作。' }
+      : r);
+    const declines = new Set(rows.filter((r) => r.decline).map((r) => r.identity)).size;
+    if (fatigue.elevated) limited.push({ type: declines >= 2 ? 'review_deload' : 'review_volume', name: '整体训练',
+      reason: declines >= 2 ? '近期训练前主观疲劳及至少两个可比动作序列同时出现变化，考虑阶段性减量。'
+        : '近期有连续的较高训练前疲劳记录，可复核训练压力或主动预览减量。', changes: [], evidence: [] });
+    const order = (r) => priority(r) === -1 ? 5 : priority(r);
+    const advice = limited.sort((a,b) => order(a) - order(b))
+      .map((row) => a1Finalize(archive, context, session, row, baseline, fatigue));
+    return { adaptiveDecisionVersion: A1_VERSION, asOf, baseline, fatigue, advice };
+  }
+
+  function a1ChangedItems(session, changes, remap = false) {
+    const indexes = new Map();
+    for (const change of changes) {
+      let index = change.index;
+      if (remap) {
+        const found = session.items.map((item, i) => adaptiveIdentity(item).key === change.identity ? i : -1).filter((i) => i >= 0);
+        if (found.length !== 1) throw new Error('作用对象中没有唯一匹配的动作。');
+        index = found[0];
+      }
+      const it = session.items[index];
+      if (!it || indexes.has(index) || adaptiveIdentity(it).key !== change.identity) throw new Error('计划动作已变化。');
+      const work = workSets(it);
+      if (!work.length || work.some((s) => s[3] === true)) throw new Error('只能修改明确未完成的工作组。');
+      if ((change.op === 'remove' && work.length <= change.value) ||
+        (change.op === 'add' && work.length + change.value > MAX_NEW_SETS)) throw new Error('调整后必须保留至少一组，并遵守组数范围。');
+      let remaining = work.length;
+      let sets = it.sets.map((set) => (change.op === 'weight' && !set[4] ? [change.value, ...set.slice(1)] : set));
+      if (change.op === 'remove') sets = sets.filter((set) => set[4] || remaining-- > change.value);
+      if (change.op === 'add') sets = sets.concat(Array.from({ length: change.value }, () => newPlanSet(work.at(-1))));
+      indexes.set(index, { ...it, sets });
+    }
+    return { ...session, items: session.items.map((it, i) => indexes.get(i) || it) };
+  }
+
+  function a1CompareScenarios(differences) {
+    if (!differences.length || !differences.every(Number.isFinite)) return '信息不足';
+    const eps = 1e-9 * Math.max(1, ...differences.map(Math.abs));
+    const signs = new Set(differences.map((v) => Math.abs(v) <= eps ? 0 : Math.sign(v)));
+    if (signs.size === 1 && signs.has(0)) return '所测情景下指标相同';
+    if (signs.has(-1) && signs.has(1)) return '情景敏感（方向反转）';
+    return signs.has(0) ? '情景一致（含并列）' : '情景一致（严格同向）';
+  }
+
+  function a1TemplateSource(archive, proposal, session) {
+    const tpl = archive.templates[session.type];
+    if (!tpl) throw new Error('该训练类型没有现有模板。');
+    for (const change of proposal.changes) {
+      const matches = tpl.items.filter((it) => adaptiveIdentity(it).key === change.identity);
+      const planned = workSets(session.items[change.index]).map((set) => set[0]);
+      if (matches.length !== 1 || JSON.stringify(workSets(matches[0]).map((set) => set[0])) !== JSON.stringify(planned)) {
+        throw new Error('共享模板中的动作、工作组数或负重与核查过的计划不同。');
+      }
+    }
+    return { ...tpl, type: session.type, ab: session.ab };
+  }
+
+  function previewAdaptiveChange(archive, proposal, context) {
+    const answer = { type: 'insufficient_data', reason: '没有可比较的明确计划候选。' };
+    const session = archive.sessions[proposal.target?.date];
+    if (!session || !proposal.changes?.length || a1PlanFingerprint(session) !== proposal.plan) return answer;
+    const profile = archive.adaptive.profile?.value;
+    const scope = context.scope || 'session';
+    if (scope === 'target' && (proposal.changes.length !== 1 || !archive.adaptive.exerciseTargets[proposal.changes[0].identity]?.value)) return answer;
+    const source = scope === 'template' ? a1TemplateSource(archive,proposal,session) : session;
+    const changed = a1ChangedItems(source, proposal.changes, scope === 'template');
+    const asOf = context.asOf;
+    const today = toKey(new Date(asOf));
+    const targetDate = proposal.target.date;
+    const anchor = targetDate > today ? new Date(targetDate + 'T12:00:00').getTime() : asOf;
+    const endAt = context.endAt ?? anchor + (profile?.sessionTimeBudget || 60) * 60000;
+    const evaluateAt = context.evaluateAt ?? endAt + 24 * F_HOUR;
+    if (!(endAt >= asOf && evaluateAt >= endAt) || !validTrainingTime(endAt) || !validTrainingTime(evaluateAt)) return answer;
+    const history = Object.fromEntries(a1HistoryRows(archive, asOf, targetDate));
+    const rirAssumptions = new Map();
+    function assumed(work, scenario) {
+      return { ...work, endAt, startAt: 0, pausedAt: 0, pausedMs: 0, est: false, items: work.items.map((it, i) => {
+        const base = source.items[i];
+        const key = adaptiveIdentity(base).key;
+        const mode = adaptiveIdentity(base);
+        const assigned = archive.adaptive.exerciseTargets[key]?.value?.rir || profile?.targetRir || null;
+        const range = mode.load === 'special' ? null : assigned;
+        rirAssumptions.set(key, { name: it.name, range, special: mode.load === 'special',
+          multiBin: Boolean(range && rirBin(range[0]) !== rirBin(range[1])) });
+        const rir = !range ? null : scenario === 'lower' ? range[0] : scenario === 'upper' ? range[1] : Math.floor((range[0] + range[1]) / 2);
+        const sets = workSets(it).map((x) => [x[0], x[1], rir, true, false]);
+        return { ...it, ...mappingSnapshot(it), sets };
+      }) };
+    }
+    const simulationDate = toKey(new Date(endAt));
+    const stats = (plan, scenario) => {
+      const simulated = assumed(plan, scenario);
+      return {
+        dose: scenario === 'reference' ? calculateTrainingDose([[simulationDate, simulated]]) : null,
+        fatigue: calculateFatigueState({ ...history, [simulationDate]: simulated }, evaluateAt),
+      };
+    };
+    const before = stats(source, 'reference'), after = stats(changed, 'reference');
+    const variants = ['base', ...Object.keys(F_SCENARIOS)];
+    const load = (row, key) => key === 'base' ? row.load : row.scenarios[key];
+    const diff = (a, b) => Object.fromEntries(variants.map((key) => [key, load(b, key) - load(a, key)]));
+    const overall = diff(before.fatigue.overall, after.fatigue.overall);
+    const muscles = Object.fromEntries(MUSCLES.map(([id]) => [id, {
+      doseDelta: after.dose.muscles[id].dose - before.dose.muscles[id].dose,
+      fatigue: diff(before.fatigue.muscles[id], after.fatigue.muscles[id]),
+    }]));
+    const groups = Object.fromEntries(F_PARTS.map((part) => {
+      const ids = MUSCLES.filter((m) => m[2] === part).map(([id]) => id);
+      const fatigue = Object.fromEntries(variants.map((key) => [key,
+        Math.max(...ids.map((id) => load(after.fatigue.muscles[id], key))) -
+        Math.max(...ids.map((id) => load(before.fatigue.muscles[id], key))) ]));
+      return [part, { doseDelta: after.dose.groups[part].dose - before.dose.groups[part].dose, fatigue }];
+    }));
+    const assumptions = [...rirAssumptions.values()];
+    const rirRange = assumptions.some((a) => a.multiBin) ? ['lower', 'upper'].map((s) => {
+      const old = stats(source, s).fatigue, next = stats(changed, s).fatigue;
+      return { assumption: s, overall: next.overall.load - old.overall.load,
+        muscles: Object.fromEntries(MUSCLES.map(([id]) => [id, next.muscles[id].load - old.muscles[id].load])),
+        groups: Object.fromEntries(F_PARTS.map((p) => [p, next.groups[p].max - old.groups[p].max])) };
+    }) : [];
+    const identified = [...Object.values(muscles), ...Object.values(groups)].every((m) =>
+      m.doseDelta === 0 && a1CompareScenarios(Object.values(m.fatigue)) === '所测情景下指标相同');
+    const same = identified && a1CompareScenarios(Object.values(overall)) === '所测情景下指标相同' &&
+      before.dose.types.resistance === after.dose.types.resistance;
+    return { type: 'projection', scope, asOf, endAt, evaluateAt, assumptions, before, after, overall, muscles, groups, rirRange,
+      robustness: same ? '模型不可区分' : a1CompareScenarios([...Object.values(overall), ...rirRange.map((r) => r.overall)]),
+      mapping: { before: before.dose.mappingCoverage, after: after.dose.mappingCoverage } };
+  }
+
+  function a1ManualDeload(archive, ctx, requested = null) {
+    const session = archive.sessions[ctx.date];
+    if (!a1PlanningSession(session, ctx.date, ctx.asOf)) throw new Error('请选择已有、尚未开始的训练计划。');
+    const pool = session.items.map((it, index) => ({ index, identity: adaptiveIdentity(it).key, n: workSets(it).length }))
+      .filter((row) => row.n > 1 && a1IdentityValid(row.identity) &&
+        session.items.filter((it) => adaptiveIdentity(it).key === row.identity).length === 1 &&
+        !a1ActivelyChanging(archive, row.identity, ctx.omit));
+    const current = session.items.reduce((n, item) => n + workSets(item).length, 0);
+    const available = pool.reduce((n, row) => n + row.n - 1, 0);
+    if (!available) throw new Error('计划中没有可减且能保留至少一组的唯一动作。');
+    let remaining = requested ?? Math.min(available, Math.max(1, Math.round(current * 0.25)));
+    if (!a1Int(remaining, 1, available)) throw new Error('请输入 1 到 ' + available + ' 个计划工作组。');
+    const changes = [];
+    for (const row of pool.sort((a, b) => b.n - a.n || a.index - b.index)) {
+      if (!remaining) break;
+      const value = Math.min(remaining, row.n - 1);
+      changes.push({ index: row.index, identity: row.identity, op: 'remove', value });
+      remaining -= value;
+    }
+    const base = { type: 'review_deload', name: '主动减量草案', manual: true, available,
+      reason: '按用户选择减少未完成计划工作组，每个涉及的动作至少保留一组。', changes, evidence: [] };
+    return a1Finalize(archive, ctx, session, base, null, a1FatigueEvidence(archive, a1HistoryRows(archive, ctx.asOf, ctx.date), ctx.asOf, ctx.date));
+  }
+
+  function a1WithRecord(previous, value, asOf) {
+    return { revision: (previous?.revision || 0) + 1, updatedAt: asOf, value };
+  }
+
+  function a1SaveConfiguration(archive, kind, key, value, asOf) {
+    const adaptive = { ...archive.adaptive };
+    if (kind === 'profile') adaptive.profile = a1WithRecord(adaptive.profile, value, asOf);
+    else {
+      if (!['exerciseTargets','restrictions','weekConfirmations'].includes(kind)) throw new Error('配置类别无效。');
+      adaptive[kind] = { ...adaptive[kind], [key]: a1WithRecord(adaptive[kind][key], value, asOf) };
+    }
+    return { ...archive, adaptive: validateAdaptive(adaptive) };
+  }
+
+  function a1DecisionRecord(archive, proposal, status, context, prior, extra = {}) {
+    const p = { id: proposal.id, version: A1_VERSION, kind: proposal.kind || proposal.type, status, target: proposal.target,
+      basis: proposal.basis, plan: proposal.plan, changes: proposal.changes, original: proposal.original, manual: !!proposal.manual,
+      revision: (prior?.revision || 0) + 1, updatedAt: context.asOf, ...extra };
+    const adaptive = { ...archive.adaptive, decisions: { ...archive.adaptive.decisions, [p.id]: p } };
+    return { ...archive, adaptive: validateAdaptive(adaptive) };
+  }
+
+  function a1FindFresh(archive, proposal, ctx) {
+    const session = archive.sessions[proposal.target.date];
+    if ((proposal.version ?? proposal.adaptiveDecisionVersion) !== A1_VERSION ||
+      !a1PlanningSession(session, proposal.target.date, ctx.asOf) ||
+      a1PlanFingerprint(session) !== proposal.plan) return null;
+    const context = { ...ctx, date: proposal.target.date, omit: proposal.id };
+    try {
+      const fresh = proposal.manual ? a1ManualDeload(archive, context, proposal.changes.reduce((a,c) => a + c.value, 0))
+        : calculateAdaptiveAdvice(archive, context).advice.find((row) => row.id === proposal.id);
+      return fresh?.id === proposal.id && fresh.basis === proposal.basis && fresh.canApply &&
+        fresh.type === (proposal.kind || proposal.type) &&
+        JSON.stringify(a1Canonical(fresh.target)) === JSON.stringify(a1Canonical(proposal.target)) &&
+        JSON.stringify(a1Canonical(fresh.changes)) === JSON.stringify(a1Canonical(proposal.changes)) &&
+        JSON.stringify(a1Canonical(fresh.original)) === JSON.stringify(a1Canonical(proposal.original)) ? fresh : null;
+    } catch { return null; }
+  }
+
+  function a1Accept(archive, proposal, status, ctx, scope = 'session') {
+    if (!['accepted','modified','rejected'].includes(status)) throw new Error('建议处理状态无效。');
+    const prior = archive.adaptive.decisions[proposal.id];
+    if (prior && (prior.applied || !['accepted','modified'].includes(prior.status))) throw new Error('该建议已经处理。');
+    if (!a1FindFresh(archive, proposal, ctx)) throw new Error('依据或计划已变化，请重新生成。');
+    if (status === 'rejected') return a1DecisionRecord(archive, proposal, status, ctx, prior);
+    const session = archive.sessions[proposal.target.date];
+    const intent = { scope };
+    if (scope === 'template') {
+      const context = a1TemplateSource(archive,proposal,session);
+      a1ChangedItems(context, proposal.changes, true);
+      intent.templatePlan = a1PlanFingerprint(context);
+    }
+    if (scope === 'target' && (proposal.changes.length !== 1 || !archive.adaptive.exerciseTargets[proposal.changes[0].identity]?.value)) {
+      throw new Error('长期修改动作目标需要唯一动作和已保存的目标。');
+    }
+    return a1DecisionRecord(archive, proposal, status, ctx, prior, { intent });
+  }
+
+  function applyAdaptiveDecision(archive, id, ctx) {
+    const dec = archive.adaptive.decisions[id];
+    if (!dec || dec.applied || !['accepted','modified'].includes(dec.status)) throw new Error('这条建议没有可应用的已确认草案。');
+    const stale = () => ({ state: a1DecisionRecord(archive, dec, 'stale', ctx, dec), applied: false });
+    const fresh = a1FindFresh(archive, dec, ctx);
+    if (!fresh) return stale();
+    const { target, changes } = dec;
+    const scope = dec.intent?.scope || 'session';
+    const session = archive.sessions[target.date];
+    const template = archive.templates[target.type];
+    const source = scope === 'template' && template ? { ...template, type: session.type, ab: session.ab } : session;
+    if (scope === 'template' && (!template || a1PlanFingerprint(source) !== dec.intent.templatePlan)) return stale();
+    const changed = a1ChangedItems(source, changes, scope === 'template');
+    const edited = { ...changed, updatedAt: ctx.asOf };
+    let out = archive;
+    if (scope === 'session') out = { ...archive, sessions: { ...archive.sessions, [target.date]: edited } };
+    if (scope === 'template') out = { ...archive, templates: { ...archive.templates, [target.type]: { ...template, items: edited.items, updatedAt: ctx.asOf } } };
+    if (scope === 'target') {
+      const [{ identity, op, index }] = changes;
+      const prior = archive.adaptive.exerciseTargets[identity]?.value;
+      if (!prior) return stale();
+      out = a1SaveConfiguration(archive, 'exerciseTargets', identity, { ...prior,
+        ...(op === 'weight' ? { plannedWeight: workSets(edited.items[index])[0][0] } : { groups: workSets(edited.items[index]).length }),
+      }, ctx.asOf);
+    }
+    const expected = changes.map((c) => {
+      const index = scope === 'template' ? source.items.findIndex((it) => adaptiveIdentity(it).key === c.identity) : c.index;
+      const item = edited.items[index], sets = workSets(item);
+      return { identity: adaptiveIdentity(item).key, groups: sets.length, weights: sets.map((x) => x[0]) };
+    });
+    return { state: a1DecisionRecord(out, dec, 'applied', ctx, dec,
+      { intent: dec.intent, applied: { scope, at: ctx.asOf, result: a1PlanFingerprint(edited), expected } }), applied: true };
+  }
+
+  function a1ExecutionEvidence(archive, dec, date, asOf) {
+    const session = archive.sessions[date];
+    if (!dec.applied || !session || date < dec.target.date || date > toKey(new Date(asOf)) ||
+      session.type !== dec.target.type || (dec.applied.scope !== 'template' && session.ab !== dec.target.ab) ||
+      (dec.applied.scope === 'session' && date !== dec.target.date) ||
+      (validTrainingTime(session.endAt) && session.endAt > asOf) ||
+      (validTrainingTime(session.startAt) && session.startAt > asOf)) return null;
+    if (date === toKey(new Date(dec.applied.at)) && (session.endAt || session.startAt || 0) < dec.applied.at) return null;
+    const facts = [];
+    for (const expected of dec.applied.expected) {
+      const found = session.items.filter((it) => adaptiveIdentity(it).key === expected.identity);
+      if (found.length !== 1) return null;
+      const work = workSets(found[0]), done = performanceSets(found[0]);
+      if (work.length !== expected.groups || done.length !== expected.groups ||
+        done.some((set, i) => set[0] !== expected.weights[i])) return null;
+      facts.push([expected.identity, done]);
+    }
+    return a1Hash([date,facts]);
+  }
+
+  function a1Observation(archive, dec, asOf) {
+    if (!dec.execution) return null;
+    const end = toKey(new Date(asOf));
+    const usable = ([date, s]) => date <= end &&
+      !(validTrainingTime(s.startAt) && s.startAt > asOf) &&
+      !(validTrainingTime(s.endAt) && s.endAt > asOf);
+    // 后续表现：只取干预之后的训练；不良耐受：干预当天同样纳入观察
+    const follow = Object.entries(archive.sessions).filter(([date, s]) => date > dec.execution.date && usable([date, s]));
+    const watched = Object.entries(archive.sessions).filter(([date, s]) => date >= dec.execution.date && usable([date, s]));
+    const days = dayNum(end) - dayNum(dec.execution.date);
+    const comparable = follow.filter(([, s]) => dec.applied.expected.every((expected) => {
+      const found = s.items.filter((it) => adaptiveIdentity(it).key === expected.identity);
+      return found.length === 1 && workSets(found[0]).length === expected.groups &&
+        performanceSets(found[0]).length === expected.groups && workSets(found[0]).every((x, i) =>
+          x[0] === expected.weights[i] && rirBin(x[2]) !== 'unknown');
+    })).length;
+    const adverse = dec.changes.some((c) => {
+      const r = archive.adaptive.restrictions[c.identity]?.value;
+      const tolerance = a1Tolerance(archive, r, watched);
+      return tolerance.blocked || tolerance.concern;
+    });
+    const supported = a1ExecutionEvidence(archive, dec, dec.execution.date, asOf) === dec.execution.fingerprint;
+    return { days, comparable, adverse, supported,
+      ready: supported && (dec.kind === 'add_set_candidate' ? days >= 14 && comparable >= 2 : comparable >= 1) };
+  }
+
+  function a1Lifecycle(archive, id, event, ctx) {
+    const dec = archive.adaptive.decisions[id];
+    if (!dec) throw new Error('找不到此决策。');
+    const extras = { intent: dec.intent, applied: dec.applied, execution: dec.execution,
+      review: dec.review, conflict: dec.conflict };
+    if (event === 'cancelled') {
+      if ((!dec.conflict && dec.execution) || !['accepted','modified','applied','stale'].includes(dec.status)) throw new Error('当前状态无法取消。');
+      return a1DecisionRecord(archive, dec, 'cancelled', ctx, dec, { ...extras, conflict: false });
+    }
+    if (dec.conflict) throw new Error('导入的同 ID 决策需要先核查。');
+    if (event === 'executed' && dec.status === 'applied') {
+      const date = ctx.executionDate;
+      const fingerprint = validDayKey(date) ? a1ExecutionEvidence(archive, dec, date, ctx.asOf) : null;
+      if (!fingerprint) throw new Error('该日期没有匹配且完整的实际组，暂不能确认执行。');
+      return a1DecisionRecord(archive, dec, 'executed', ctx, dec,
+        { ...extras, execution: { date, at: ctx.asOf, fingerprint } });
+    }
+    if (event === 'reviewed' && dec.status === 'executed') {
+      const observation = a1Observation(archive, dec, ctx.asOf);
+      if (!observation?.ready && !(observation?.adverse && observation.supported)) {
+        throw new Error('观察期或实际记录证据不足。');
+      }
+      return a1DecisionRecord(archive, dec, 'reviewed', ctx, dec,
+        { ...extras, review: { at: ctx.asOf, early: !observation.ready } });
+    }
+    throw new Error('当前决策状态不支持该操作。');
+  }
+
+  function checkAdaptiveWrite() {
+    checkTrainingWrite();
+    if (persistTimer || trainingSaveFailed) throw new Error('请先完成已有训练编辑的保存，再重新核查建议。');
+    if (pending || importReading || importWriting) throw new Error('请先关闭或处理备份导入，再重新核查建议。');
+  }
+
+  // 配置和决策只更新自己的版本。已有会话和模板从稳定存档保留原字段。
+  function commitAdaptive(mutate) {
+    checkAdaptiveWrite();
+    const checkedRevision = trainingRaw;
+    const result = mutate(state);
+    const next = result.state || result;
+    const saved = checkedRevision === null ? state : JSON.parse(checkedRevision);
+    if ((saved.schemaVersion ?? 1) < 5 && saved !== state) migrate(saved);
+    const payload = { ...state, ...saved, schemaVersion: SCHEMA, adaptive: next.adaptive };
+    for (const key of ['sessions','templates']) {
+      const previous = state[key], draft = next[key];
+      if (previous === draft) continue;
+      payload[key] = { ...saved[key] };
+      for (const [id, value] of Object.entries(draft)) {
+        if (value === previous[id]) continue;
+        const raw = saved[key]?.[id] || previous[id];
+        if (!raw || raw.items.length !== value.items.length) throw new Error('已保存的目标结构发生变化。');
+        const items = value.items.map((item,i) => {
+          const prior = previous[id].items[i], original = raw.items[i];
+          if (item === prior) return original;
+          if (!Array.isArray(original.sets) || original.sets.length !== prior.sets.length) {
+            throw new Error('原计划的组结构需要先核查。');
+          }
+          const retained = new Map(prior.sets.map((set,index) => [set, original.sets[index]]));
+          return { ...original, sets: item.sets.map((set) => retained.get(set) || set) };
+        });
+        payload[key][id] = { ...raw, items, updatedAt: value.updatedAt };
+      }
+    }
+    const serialized = JSON.stringify(payload);
+    checkAdaptiveWrite();
+    if (checkedRevision !== trainingRaw) throw new Error('训练存档已更新，请重新核查。');
+    localStorage.setItem(TKEY, serialized);
+    state.adaptive = next.adaptive;
+    state.sessions = next.sessions;
+    state.templates = next.templates;
+    trainingRaw = serialized;
+    trainingSaveGeneration++;
+    return result;
+  }
+
+  /* ---- A1 界面 ---- */
+  const a1Ui = { index: 0, preview: null, scope: 'session', advice: [], ids: new Map() };
+  const A1_SCOPES = { session: '仅此日期的计划', target: '长期动作目标配置', template: '长期共享模板（影响该类型的 A、B）' };
+  const A1_STATE_LABELS = { accepted: '已接受，待应用', modified: '已修改，待应用', rejected: '已拒绝',
+    applied: '已应用，待实际执行', executed: '已核查执行，观察中', reviewed: '已完成后续复核',
+    stale: '已失效或待核查', cancelled: '已取消追踪' };
+  const a1Button = (action, label, value = '') => '<button type="button" class="mini" data-a1="' + action +
+    '" data-key="' + esc(value) + '">' + label + '</button>';
+  const a1Options = (entries, selected) => '<option value="">未设置</option>' + mappingOptions(entries, selected);
+  const a1Field = (name, label, value, type = 'number', constraints = '') => '<label>' + label +
+    '<input name="' + name + '" type="' + type + '" value="' + esc(value ?? '') + '" ' + constraints + '></label>';
+  const a1Select = (name, label, options, value) => '<label>' + label + '<select name="' + name + '">' +
+    a1Options(options, value) + '</select></label>';
+  const a1Checked = (name, label, value) => '<label><span><input name="' + name + '" type="checkbox"' +
+    (value ? ' checked' : '') + '> ' + label + '</span></label>';
+  const a1Details = (id, label, html, open = false) => '<details data-a1-detail="' + id + '"' + (open ? ' open' : '') +
+    '><summary>' + label + '</summary>' + html + '</details>';
+
+  function a1ProfileHtml() {
+    const p = state.adaptive.profile?.value || {};
+    return '<form data-a1-form="profile"><div class="a1grid">' +
+      a1Select('goal','全局目标',A1_GOALS,p.goal) + a1Field('frequency','每周计划训练次数',p.plannedSessionsPerWeek,'number','min="1" max="21"') +
+      a1Field('budget','每次时间预算（分钟）',p.sessionTimeBudget,'number','min="1" max="720"') +
+      a1Field('low','全局目标 RIR 下限',p.targetRir?.[0],'number','min="0" max="10"') +
+      a1Field('high','全局目标 RIR 上限',p.targetRir?.[1],'number','min="0" max="10"') + '</div>' +
+      a1Details('priority','设置部位及细分肌群优先级', F_PARTS.map((part) =>
+        '<div class="a1grid"><label>' + part + ' · 批量<select data-a1-part="' + part + '">' +
+        '<option value="skip">选择批量操作</option><option value="">设为未设置</option>' + mappingOptions(A1_PRIORITIES) + '</select></label>' +
+        MUSCLES.filter((m) => m[2] === part).map(([id,label]) =>
+          a1Select('m-' + id,label,A1_PRIORITIES,p.musclePriorities?.[id])).join('') + '</div>').join('')) +
+      '<div class="a1actions"><button class="mini" type="submit">保存个人目标</button>' + a1Button('clear-profile','清除个人目标') + '</div></form>';
+  }
+
+  function a1TargetHtml(session) {
+    if (!session?.items.length) return '<p>当前日期没有动作。添加计划或查看已有训练日后可配置动作。</p>';
+    const item = session.items[a1Ui.index] || session.items[0];
+    const { key } = adaptiveIdentity(item);
+    if (!a1IdentityValid(key)) return '<p>此动作身份无法保存 A1 配置。</p>';
+    const t = state.adaptive.exerciseTargets[key]?.value || {};
+    const r = state.adaptive.restrictions[key]?.value || {};
+    return '<label>当前动作 <select id="a1Item">' + session.items.map((it,i) =>
+      '<option value="' + i + '"' + (it === item ? ' selected' : '') + '>' + esc(it.name) + ' · ' + (i + 1) + '</option>').join('') +
+      '</select></label><form data-a1-form="target"><div class="a1grid">' +
+      a1Field('groups','目标工作组',t.groups,'number','min="1" max="' + MAX_NEW_SETS + '"') +
+      a1Field('repsLow','目标次数下限',t.reps?.[0],'number','min="1"') + a1Field('repsHigh','目标次数上限',t.reps?.[1],'number','min="1"') +
+      a1Field('rirLow','动作 RIR 下限',t.rir?.[0],'number','min="0" max="10"') +
+      a1Field('rirHigh','动作 RIR 上限',t.rir?.[1],'number','min="0" max="10"') +
+      a1Select('method','进阶方式',{ double:'双重渐进', manual:'人工调整' },t.method) +
+      a1Select('goal','动作目标',{ develop:'发展', maintain:'维持' },t.goal) +
+      a1Field('step','实际负重增量（kg）',t.step,'number','min="0.01" step="any"') +
+      a1Field('levels','可用档位（kg，逗号分隔）',t.levels?.join(', '),'text','maxlength="500"') +
+      a1Field('weight','长期参考负重（kg）',t.plannedWeight,'number','min="0" step="any"') +
+      a1Checked('comparable','已核查同名历史的器械、变式及执行条件可比',t.comparable) +
+      a1Checked('planReviewed','已核查近期计划执行情况',t.planReviewed) +
+      '</div><div class="a1actions"><button class="mini" type="submit">保存动作目标</button>' + a1Button('clear-target','清除动作目标') +
+      '</div></form><form data-a1-form="restriction"><div class="a1grid">' +
+      '<label>动作耐受<select name="tolerance">' + mappingOptions(A1_TOLERANCE,r.tolerance || 'unknown') + '</select></label>' +
+      a1Field('sites','明确关联的疼痛部位（逗号分隔）',r.sites?.join(', '),'text','maxlength="260"') +
+      a1Checked('blocked','我已限制此动作的进阶',r.blocked) +
+      '</div><div class="a1actions"><button class="mini" type="submit">保存耐受核查</button>' +
+      a1Button('clear-restriction','清除耐受记录') + '</div></form>';
+  }
+
+  function a1BaselineHtml(baseline, session) {
+    const item = session?.items[a1Ui.index];
+    const groups = item ? new Set(mappingOf(item).muscles.primary.map((id) => MUSCLE_BY_ID.get(id).group)) : new Set();
+    const show = (row) => row.sequence.map((n) => n === null ? '未知' : doseNum(n)).join(' / ') +
+      ' · 中位数 ' + (row.median === null ? '数据不足' : doseNum(row.median)) +
+      ' · MAD ' + (row.mad === null ? '—' : doseNum(row.mad)) + ' · 范围 ' + (row.min === null ? '—' :
+        doseNum(row.min) + '–' + doseNum(row.max)) + ' · 待细分 ' + row.pending.join(' / ');
+    return '<p>最近四个已结束自然周。每行从早到晚展示已记录的 D1 折算组。</p>' +
+      baseline.weeks.map((w) => '<div class="a1line"><p>' + w.monday + ' 至 ' + w.sunday + ' · ' +
+        (w.status === 'stale' ? '记录内容已变，需复核' : w.status === 'rest' ? '已确认完整休息周' : w.status === 'complete' ?
+          '已确认记录完整' : w.observed ? '有记录，完整性未确认' : '无记录，剂量未知') + '</p>' +
+        a1Button('week',w.stats.total ? '确认记录完整' : '确认完整休息周',w.monday) +
+        (w.status !== 'unknown' ? a1Button('clear-week','清除确认',w.monday) : '') + '</div>').join('') +
+      '<ul class="muscle-breakdown">' + (item ? mappingOf(item).muscles.primary.map((id) =>
+        '<li>' + muscleLabel(id) + ' · ' + show(baseline.muscles[id]) + '</li>').join('') : '') +
+      [...groups].map((part) => '<li>' + part + ' · ' + show(baseline.groups[part]) + '</li>').join('') + '</ul>' +
+      a1Details('baseline-all','全部肌群与部位序列','<ul class="muscle-breakdown">' +
+        MUSCLES.map(([id,label]) => '<li>' + label + ' · ' + show(baseline.muscles[id]) + '</li>').join('') +
+        F_PARTS.map((part) => '<li>' + part + ' · ' + show(baseline.groups[part]) + '</li>').join('') + '</ul>');
+  }
+
+  function a1EvidenceHtml(row) {
+    if (!row.evidence?.length) return '<p>暂无可比实际组。</p>';
+    const status = { mixed:'混合负重', incomplete:'未完成或无效组', ambiguous:'同日动作歧义', recorded:'有完成组' };
+    const times = row.evidence.map((r) => '<li>' + r.date + ' · ' + status[r.status] + (r.planned === null ? '' :
+      ' · ' + r.actual.length + '/' + r.planned + ' 组' + (r.actual.length ? ' · ' +
+        r.actual.map((x) => (row.identity && JSON.parse(row.identity.slice(2))[2] ? '辅 ' : '') +
+          doseNum(x[0]) + ' × ' + doseNum(x[1]) + '（RIR ' + (x[2] ?? '未记') + '）').join('、') : '')) + '</li>');
+    return '<ul class="muscle-breakdown">' + times.join('') + '</ul>';
+  }
+
+  function a1AdviceHtml(row) {
+    const prior = row.prior && A1_STATE_LABELS[row.prior];
+    const notes = row.tolerance?.observations.length ? '<ul class="muscle-breakdown">' + row.tolerance.observations.slice(0,6)
+      .map((o) => '<li>' + o.date + ' · ' + esc(o.site) + ' · 前 ' + fScore(o.pre) + '，后 ' + fScore(o.post) + '</li>').join('') +
+      '</ul><p>持续、反复或加重的不适可向专业人员咨询。</p>' : '';
+    return '<div class="a1line"><b>' + esc(row.name || '整体训练') + ' · ' + A1_TYPES[row.type] + '</b><p>' + esc(row.reason) + '</p>' +
+      a1Details('evidence-' + (row.index ?? 'all'), '查看历史依据', a1EvidenceHtml(row) + notes) +
+      (prior ? '<p>' + prior + '</p>' : '') + (row.canApply ? a1Button('preview','预览候选',row.id) : '') + '</div>';
+  }
+
+  function a1PreviewHtml(proposal, preview) {
+    const title = A1_TYPES[proposal.type || proposal.kind];
+    const projection = preview?.type === 'projection';
+    const signed = (n) => (n > 0 ? '+' : '') + (Number(n.toFixed(4)) || 0);
+    const rows = (entries) => entries.map(([label,v]) => '<li>' + label + ' · D1 ' + signed(v.doseDelta) +
+      ' · F1 ' + signed(v.fatigue.base) + '</li>').join('');
+    const time = (n) => esc(new Date(n).toLocaleString('zh-CN'));
+    const scope = '<label>作用范围 <select id="a1Scope">' + mappingOptions(A1_SCOPES,a1Ui.scope) + '</select></label>';
+    const source = a1Ui.scope === 'template' ? state.templates[proposal.target.type] : state.sessions[proposal.target.date];
+    const changes = proposal.changes.map((c) => {
+      const item = a1Ui.scope === 'template' ? source?.items.find((it) => adaptiveIdentity(it).key === c.identity) : source?.items[c.index];
+      const old = item ? ' · 原计划 ' + summaryOf(workSets(item), item.unit, item.assist) : '';
+      return '<li>' + esc(JSON.parse(c.identity.slice(2))[0]) + esc(old) + ' · ' +
+        (c.op === 'weight' ? '目标 ' + doseNum(c.value) + ' kg' : (c.op === 'add' ? '增加 ' : '减少 ') + c.value + ' 个工作组') + '</li>';
+    });
+    const options = proposal.manual ? '<form data-a1-form="deload"><div class="a1actions"><label>调整减少的组数 <input name="count" type="number" min="1" max="' +
+      proposal.available + '" value="' + proposal.changes.reduce((n,c) => n + c.value,0) + '"></label>' +
+      '<button class="mini" type="submit">更新减量草案</button></div></form>' : '';
+    return '<h4>' + title + ' · ' + proposal.target.date + '</h4><p>' + esc(labelOf(proposal.target.type)) +
+      (state.abOn ? ' · ' + proposal.target.ab + ' 组计划' : ' · 单轮计划') +
+      '。应用前会再次核查。</p><ul class="muscle-breakdown">' + changes.join('') + '</ul>' + scope + options +
+      (a1Ui.scope === 'template' ? '<p>这项长期修改作用于该训练类型的共享模板，A、B 均会使用。</p>' :
+        a1Ui.scope === 'target' ? '<p>仅更新长期动作目标配置，供以后规划参考。</p>' : '') +
+      (projection ? '<p>查询 ' + time(preview.asOf) + ' · 假设完成 ' + time(preview.endAt) + ' · 统一评价 ' + time(preview.evaluateAt) + '</p>' +
+        '<p>候选按计划工作组完整执行模拟。整体抗阻记录差 ' +
+        signed(preview.after.dose.types.resistance - preview.before.dose.types.resistance) + ' 组 · F1 差 ' + signed(preview.overall.base) +
+        ' · ' + preview.robustness + '。映射覆盖 ' + coverageText(preview.mapping.before) + ' → ' + coverageText(preview.mapping.after) + '。</p>' +
+        '<p>计划 RIR 情景按下限、区间中点及上限推算。缺失使用 F1 的未记参考，特殊计量使用固定参考。</p>' +
+        '<ul class="muscle-breakdown">' + preview.assumptions.map((a) => '<li>' + esc(a.name) + ' · ' +
+          (a.special ? '特殊计量' : a.range ? a.range.join('–') + (a.multiBin ? '（跨分箱）' : '') : '未配置 RIR') + '</li>').join('') + '</ul>' +
+        a1Details('projection','23 肌群及八部位变化','<ul class="muscle-breakdown">' + rows(MUSCLES.map(([id,label]) => [label,preview.muscles[id]])) +
+          rows(Object.entries(preview.groups)) + '</ul>') +
+        a1Details('scenarios','同参数情景比较','<ul class="muscle-breakdown">' + Object.entries(F_SCENARIOS).map(([id,label]) =>
+          '<li>' + label + ' · 整体 F1 差 ' + signed(preview.overall[id]) + '</li>').join('') +
+          preview.rirRange.map((r) => '<li>计划 RIR ' + (r.assumption === 'lower' ? '下限' : '上限') +
+            ' · 整体 F1 差 ' + signed(r.overall) + '</li>').join('') + '</ul>') : '<p>当前范围无可用预览。</p>') +
+      '<div class="a1actions">' + (projection ? a1Button('accept',a1Ui.scope === 'session' && !a1Ui.modified ? '接受草案' : '确认修改后的草案') : '') +
+      a1Button('reject','拒绝') + a1Button('hide-preview','收起') + '</div>';
+  }
+
+  function a1HistoryHtml(asOf) {
+    const rows = Object.values(state.adaptive.decisions).sort((a,b) => b.updatedAt - a.updatedAt);
+    if (!rows.length) return '<p>尚无已处理建议。</p>';
+    return rows.map((r) => {
+      const observation = a1Observation(state,r,asOf);
+      const actionNames = r.changes.map((c) => esc(JSON.parse(c.identity.slice(2))[0])).join('、');
+      const actionable = ['accepted','modified'].includes(r.status) && !r.applied && !r.conflict;
+      let html = '<div class="a1line"><p><b>' + A1_TYPES[r.kind] + ' · ' + r.target.date + '</b> · ' + A1_STATE_LABELS[r.status] + '</p>' +
+        '<p>' + actionNames + (r.intent ? ' · ' + A1_SCOPES[r.intent.scope] : '') + '</p>';
+      if (actionable) html += a1Button('apply','核查并应用',r.id) + a1Button('edit-intent','修改作用范围',r.id);
+      if (r.status === 'applied') html += '<div class="a1actions"><label>实际执行日期 <input type="date" value="' +
+        (r.applied.scope === 'session' ? r.target.date : toKey(new Date(asOf))) + '"></label>' + a1Button('executed','核查完整执行',r.id) + '</div>';
+      if (observation) html += '<p>执行于 ' + r.execution.date + ' · 已过 ' + observation.days + ' 天 · 后续可比训练 ' +
+        observation.comparable + ' 次。</p>' + (r.status === 'executed' ? a1Button('reviewed',observation.adverse ? '提前复核' : '完成复核',r.id) : '');
+      if ((!r.execution || r.conflict) && ['accepted','modified','applied','stale'].includes(r.status)) html += a1Button('cancelled','取消追踪',r.id);
+      return html + '</div>';
+    }).join('');
+  }
+
+  function a1Render() {
+    const panel = $('#a1Panel');
+    const opens = new Set([...panel.querySelectorAll('[data-a1-detail][open]')].map((d) => d.dataset.a1Detail));
+    const asOf = Date.now();
+    const ctx = { date: selKey, asOf };
+    const session = state.sessions[selKey];
+    const view = calculateAdaptiveAdvice(state,ctx);
+    a1Ui.advice = view.advice;
+    a1Ui.ids = new Map(view.advice.map((row) => [row.id,row]));
+    const visible = view.advice.slice(0,4);
+    const latest = view.advice.find((r) => r.index === a1Ui.index);
+    let previewHtml = '';
+    if (a1Ui.preview) {
+      let predicted;
+      try { predicted = previewAdaptiveChange(state,a1Ui.preview,{ ...ctx, scope: a1Ui.scope }); } catch { predicted = null; }
+      previewHtml = a1PreviewHtml(a1Ui.preview,predicted);
+    }
+    panel.innerHTML = '<p>' + selKey + ' · 历史依据截至该日期之前，按现有存档重建。</p>' +
+      (visible.length ? visible.map(a1AdviceHtml).join('') : '<p>当前日期尚无可供核查的计划动作。</p>') +
+      (latest && !visible.includes(latest) ? a1Details('selected-advice','查看所选动作建议',a1AdviceHtml(latest)) : '') +
+      '<div class="a1actions">' + (a1PlanningSession(session,selKey,asOf) ? a1Button('deload','主动预览减量草案') : '') + '</div>' +
+      (previewHtml ? '<section class="a1line" id="a1Preview">' + previewHtml + '</section>' : '') +
+      a1Details('profile','个人目标与肌群优先级',a1ProfileHtml()) +
+      a1Details('target','动作配置、档位与耐受',a1TargetHtml(session)) +
+      a1Details('weeks','四周记录剂量与完整性',a1BaselineHtml(view.baseline,session)) +
+      a1Details('history','调整历史与观察',a1HistoryHtml(asOf));
+    panel.querySelectorAll('[data-a1-detail]').forEach((d) => { if (opens.has(d.dataset.a1Detail)) d.open = true; });
+  }
+
+  const a1Message = (message) => { $('#a1Message').textContent = message || ''; };
+  function closeAdaptivePanel() {
+    $('#a1Modal').hidden = true;
+    a1Ui.preview = null;
+    $('#a1Open').focus();
+  }
+  $('#a1Open').addEventListener('click', () => {
+    a1Ui.index = 0;
+    a1Ui.preview = null;
+    a1Ui.scope = 'session';
+    a1Ui.modified = false;
+    a1Message('');
+    a1Render();
+    $('#a1Modal').hidden = false;
+    $('#a1Close').focus();
+  });
+  $('#a1Close').addEventListener('click', closeAdaptivePanel);
+  $('#a1Modal').addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeAdaptivePanel(); }
+  });
+
+  $('#a1Panel').addEventListener('change', (e) => {
+    const el = e.target;
+    if (el.id === 'a1Item') { a1Ui.index = Number(el.value); a1Render(); return; }
+    if (el.id === 'a1Scope') { a1Ui.scope = el.value; a1Ui.modified = true; a1Render(); return; }
+    if (el.dataset.a1Part && el.value !== 'skip') {
+      for (const [id,,part] of MUSCLES) if (part === el.dataset.a1Part) {
+        el.form.elements.namedItem('m-' + id).value = el.value;
+      }
+    }
+  });
+
+  $('#a1Panel').addEventListener('submit', (e) => {
+    const form = e.target;
+    if (!form.dataset.a1Form) return;
+    e.preventDefault();
+    const fields = new FormData(form);
+    const str = (name) => String(fields.get(name) || '').trim();
+    const num = (name) => str(name) ? Number(str(name)) : null;
+    const range = (lo, hi) => num(lo) === null && num(hi) === null ? null : [num(lo),num(hi)];
+    const item = state.sessions[selKey]?.items[a1Ui.index];
+    const key = item && adaptiveIdentity(item).key;
+    const ctx = { date: selKey, asOf: Date.now() };
+    const kind = form.dataset.a1Form;
+    try {
+      if (kind === 'deload') {
+        a1Ui.preview = a1ManualDeload(state,ctx,num('count'));
+        a1Ui.modified = true;
+      } else {
+        const config = kind === 'profile' ? ['profile',null,{
+          goal: str('goal') || null, plannedSessionsPerWeek: num('frequency'), sessionTimeBudget: num('budget'),
+          targetRir: range('low','high'), musclePriorities: Object.fromEntries(MUSCLES.filter(([id]) => str('m-' + id))
+            .map(([id]) => [id,str('m-' + id)])),
+        }] : kind === 'target' ? ['exerciseTargets',key,{
+          groups: num('groups'), reps: range('repsLow','repsHigh'), rir: range('rirLow','rirHigh'), method: str('method') || null,
+          step: num('step'), goal: str('goal') || null, comparable: fields.has('comparable'), planReviewed: fields.has('planReviewed'),
+          levels: str('levels') ? [...new Set(str('levels').split(/[,，]/).map((v) => v.trim() ? Number(v) : NaN))].sort((a,b) => a-b) : [],
+          plannedWeight: num('weight'),
+        }] : ['restrictions',key,{ tolerance: str('tolerance'), blocked: fields.has('blocked'),
+          sites: [...new Set(str('sites').split(/[,，]/).map((s) => s.trim()).filter(Boolean))], checkedOn: toKey(new Date(ctx.asOf)) }];
+        commitAdaptive((archive) => a1SaveConfiguration(archive,...config,ctx.asOf));
+        a1Ui.preview = null;
+      }
+      a1Message(kind === 'deload' ? '已更新预览。' : '配置已保存。');
+      a1Render();
+    } catch (err) { a1Message(err.message); }
+  });
+
+  $('#a1Modal').addEventListener('click', (e) => {
+    if (e.target.id === 'a1Modal') { closeAdaptivePanel(); return; }
+    const button = e.target.closest('[data-a1]');
+    if (!button) return;
+    const action = button.dataset.a1, key = button.dataset.key;
+    const ctx = () => ({ date: selKey, asOf: Date.now() });
+    try {
+      if (action === 'preview' || action === 'deload' || action === 'edit-intent') {
+        const record = state.adaptive.decisions[key];
+        a1Ui.preview = action === 'preview' ? a1Ui.ids.get(key) : action === 'deload' ? a1ManualDeload(state,ctx()) : a1FindFresh(state,record,ctx());
+        if (!a1Ui.preview) throw new Error('依据或目标已经变化，请重新生成。');
+        a1Ui.scope = action === 'edit-intent' ? record.intent?.scope || 'session' : 'session';
+        a1Ui.modified = action === 'edit-intent';
+        a1Message('');
+      } else if (action === 'hide-preview') {
+        a1Ui.preview = null;
+      } else if (action === 'accept' || action === 'reject') {
+        const result = action === 'reject' ? 'rejected' : a1Ui.modified ? 'modified' : 'accepted';
+        commitAdaptive((archive) => a1Accept(archive,a1Ui.preview,result,ctx(),a1Ui.scope));
+        a1Ui.preview = null;
+        a1Message(result === 'rejected' ? '已记录拒绝。' : '草案已保存。可在调整历史中核查并应用。');
+        $('[data-a1-detail="history"]').open = true;
+      } else if (action === 'apply') {
+        checkAdaptiveWrite();
+        const r = state.adaptive.decisions[key];
+        if (!confirm('确认核查并应用到「' + A1_SCOPES[r.intent?.scope || 'session'] + '」？')) return;
+        const result = commitAdaptive((archive) => applyAdaptiveDecision(archive,key,ctx()));
+        a1Message(result.applied ? '已应用。实际执行需另行核查。' : '原依据或目标已变化，建议已失效。');
+        if (result.applied) renderAll();
+      } else if (['executed','reviewed','cancelled'].includes(action)) {
+        const date = button.closest('.a1line')?.querySelector('input[type=date]')?.value;
+        if (action === 'cancelled' && !confirm('确认取消追踪？已写入的计划需在对应训练或模板中复核。')) return;
+        commitAdaptive((archive) => a1Lifecycle(archive,key,action,{ ...ctx(), executionDate: date }));
+        a1Message('已更新决策状态。');
+      } else {
+        const item = state.sessions[selKey]?.items[a1Ui.index];
+        const identity = item && adaptiveIdentity(item).key;
+        let config;
+        if (action === 'clear-profile') config = ['profile',null,null];
+        if (action === 'clear-target') config = ['exerciseTargets',identity,null];
+        if (action === 'clear-restriction') config = ['restrictions',identity,null];
+        if (action === 'clear-week') config = ['weekConfirmations',key,null];
+        if (action === 'week') {
+          const w = a1Week(state,key);
+          if (key >= weekRange(selKey)[0]) throw new Error('只能确认已结束的历史周。');
+          if (!confirm(w.stats.total ? '确认该自然周训练记录已核查完整？' : '确认该自然周为完整休息周？')) return;
+          config = ['weekConfirmations',key,{ status:w.stats.total ? 'complete' : 'rest', fingerprint:w.fingerprint }];
+        }
+        if (!config) return;
+        commitAdaptive((archive) => a1SaveConfiguration(archive,...config,ctx().asOf));
+        a1Ui.preview = null;
+        a1Message('已保存。');
+      }
+      a1Render();
+    } catch (err) { a1Message(err.message); }
+  });
+
   /* ---- 动作趋势 ---- */
   function spark(rows, label) {
     if (rows.length < 2) return '<p class="muted">至少两次记录才会出现曲线</p>';
@@ -5195,6 +6317,8 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
   }
 
   let pending = null;
+  let importReading = false;
+  let importWriting = false;
 
   function readHabits() {
     try {
@@ -5278,6 +6402,29 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
     return { training, addedDays, retainedDays, addedTemplates };
   }
 
+  function mergeAdaptive(local, incoming) {
+    const out = { ...adaptiveEmpty(), profile: local.profile ?? incoming.profile };
+    for (const key of ['exerciseTargets','restrictions','weekConfirmations']) {
+      out[key] = { ...incoming[key], ...local[key] };
+    }
+    out.decisions = { ...local.decisions };
+    for (const [id, remote] of Object.entries(incoming.decisions)) {
+      const ownDecision = out.decisions[id];
+      if (!ownDecision) { out.decisions[id] = remote; continue; }
+      if (JSON.stringify(a1Canonical(ownDecision)) === JSON.stringify(a1Canonical(remote))) continue;
+      const keep = ownDecision.applied || !remote.applied ? ownDecision : remote;
+      out.decisions[id] = { ...keep, status: 'stale', conflict: true };
+    }
+    return out;
+  }
+
+  function hasAdaptiveConflicts(a, b) {
+    const differs = (x,y) => JSON.stringify(a1Canonical(x)) !== JSON.stringify(a1Canonical(y));
+    if (a.profile && b.profile && differs(a.profile,b.profile)) return true;
+    return ['exerciseTargets','restrictions','weekConfirmations','decisions'].some((key) =>
+      Object.entries(b[key]).some(([id, r]) => own(a[key], id) && differs(a[key][id], r)));
+  }
+
   function mergeTraining(local, d) {
     if (d.partial) return appendTraining(local, d).training;
     const { training: incoming, importedDayIds } = d;
@@ -5304,6 +6451,7 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
     out.exercises = { ...incoming.exercises, ...local.exercises };
     out.overrides = { ...incoming.overrides, ...local.overrides };
     out.exerciseMappings = { ...incoming.exerciseMappings, ...local.exerciseMappings };
+    out.adaptive = mergeAdaptive(local.adaptive, incoming.adaptive);
     out.templates = Object.create(null);
     const lt = local.templates;
     const it = incoming.templates;
@@ -5371,7 +6519,7 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
     const days = Object.values(state.sessions);
     const trainingCount = days.filter((s) => s.items.length || s.startAt || s.endAt).length;
     const feedbackCount = days.filter((s) => hasFeedback(s.feedback)).length;
-    return '本机 ' + trainingCount + ' 天训练记录和 ' + feedbackCount + ' 天身体反馈将被替换。';
+    return '本机 ' + trainingCount + ' 天训练记录和 ' + feedbackCount + ' 天身体反馈将被替换。覆盖也会替换 A1 配置和决策历史。';
   }
 
   function takeImport(merge) {
@@ -5397,6 +6545,7 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
   }
 
   async function applyImport(d, merge) {
+    importWriting = true;
     try {
       if (!merge && d.partial) throw new Error('含异常数据的备份只允许合并有效部分');
       const recovering = Boolean(d.training && trainingReadError && damagedTraining && !merge && !d.partial);
@@ -5480,6 +6629,8 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
       location.reload();
     } catch (err) {
       alert('导入失败：' + err.message);
+    } finally {
+      importWriting = false;
     }
   }
 
@@ -5489,6 +6640,7 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
     e.target.value = '';
     if (!file) return;
     const request = ++importRequest;
+    importReading = true;
     const unsavedAtSelection = Boolean(persistTimer || trainingSaveFailed);
     pending = null;
     $('#impModal').hidden = true;
@@ -5530,16 +6682,22 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
           '有 ' + append.retainedDays + ' 天与本机日期冲突，将保留本机记录；可追加 ' + append.addedDays +
           ' 个新日期、' + append.addedTemplates + ' 个新模板。' +
           (canAppend ? '' : '没有可追加的训练记录或模板，训练存档不会更新。') +
+          (issues.adaptive ? 'A1 配置或决策历史有异常，本次不会导入这些内容。' : '') +
+          '本机 A1 数据会保留。' +
           (nh ? '习惯仍按原规则合并。' : '') : '') +
         (blocked ? '本机训练存档无法安全读取。恢复前会另存损坏原件。' :
           (partial ? '' : '合并同日记录时，训练优先保留有动作或计时的一份，同类记录取较新的一份。' +
           '身体反馈按独立版本整份选择，明确清除也参与比较。同版本保留本机反馈。')) +
-        (!partial && pending.training ? affectedTrainingText() : '');
+        (!partial && pending.training ? (hasAdaptiveConflicts(state.adaptive, pending.training.adaptive)
+          ? 'A1 存在冲突，合并保留本机配置，同 ID 决策将标记待核查。' : '') + affectedTrainingText() : '');
       $('#impModal').hidden = false;
     } catch (err) {
+      if (request !== importRequest) return;
       pending = null;
       $('#impModal').hidden = true;
       alert('导入失败：' + err.message);
+    } finally {
+      if (request === importRequest) importReading = false;
     }
   });
 
