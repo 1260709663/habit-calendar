@@ -51,7 +51,10 @@ function boot(opts) {
 
   let oscCount = 0;
 
-  const dom = new JSDOM(fs.readFileSync(APP, 'utf8'), {
+  const source = fs.readFileSync(APP, 'utf8');
+  const html = opts.inspect ? source.replace(/  renderAll\(\);\r?\n\}\)\(\);\r?\n<\/script>/,
+    '  renderAll();\n  window.inspection = {' + opts.inspect + '};\n})();\n</script>') : source;
+  const dom = new JSDOM(html, {
     url: 'https://example.com/app',
     runScripts: 'dangerously',
     virtualConsole: vc,

@@ -23,7 +23,7 @@ module.exports.run = async (t) => {
   setFatigue(0);
   const upgraded = stored();
   const { feedback: empty, ...oldTraining } = upgraded.sessions[dk(-1)];
-  t.eq(upgraded.schemaVersion, 4, 'v3 自动迁移到 v4');
+  t.eq(upgraded.schemaVersion, 5, 'v3 自动迁移到当前版本');
   t.ok(isDeepStrictEqual(oldTraining, legacy), '迁移保留训练类型、时间、计时元数据、感受和动作数据');
   t.eq(JSON.stringify(empty.pre), '{"fatigue":null,"painRecorded":false,"pains":[],"note":""}', '旧训练前反馈留空');
   t.eq(JSON.stringify(empty.post), '{"fatigue":null,"painRecorded":false,"pains":[],"note":"","muscleFeedback":{}}',

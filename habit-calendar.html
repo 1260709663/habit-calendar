@@ -133,6 +133,15 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
 .wbar{height:8px;border-radius:99px;background:var(--cell);overflow:hidden}
 .wbar i{display:block;height:100%;background:#3b6fe0;border-radius:99px}
 .wrow b{font-weight:600;color:var(--muted);font-variant-numeric:tabular-nums;text-align:right;font-size:11px}
+.muscle-summary{margin-top:12px;font-size:13px}
+.muscle-summary details{margin:5px 0;padding:4px 0;border-bottom:1px solid var(--line)}
+.muscle-summary summary,.mapping-options summary{cursor:pointer}
+.muscle-summary p{margin:5px 0}
+.muscle-breakdown{margin:4px 0 8px;padding-left:20px}
+.muscle-breakdown li{margin:3px 0}
+.muscle-filter,.mapping-fields{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin:8px 0}
+.muscle-filter select,.mapping-fields select{color:inherit;background:var(--card);border:1px solid var(--line);border-radius:6px;padding:5px}
+.mapping-fields label{display:grid;gap:3px;font-size:13px}
 .weektotal{margin:0 0 8px;font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
 .weekhint{color:var(--muted);font-size:12px;margin:8px 0 0}
 .dayp{padding:16px;min-width:0}
@@ -538,6 +547,7 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
         <p class="mpr">模板只是动作清单，不记录实际完成情况。</p>
         <div id="teList"></div>
         <div class="partchips" id="teParts"></div>
+        <div id="teMuscleFilter"></div>
         <div class="addrow">
           <input id="teName" list="teExList" placeholder="搜动作，或直接输入" autocomplete="off">
           <datalist id="teExList"></datalist>
@@ -547,6 +557,20 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
           <button type="button" class="btn" id="teAdd">添加</button>
         </div>
       </div>
+    </div>
+
+    <div class="modal" id="mappingModal" hidden>
+      <form class="sheet" id="mappingForm" role="dialog" aria-modal="true" aria-labelledby="mappingTitle">
+        <button class="mclose" id="mappingClose" type="button" aria-label="关闭">✕</button>
+        <h3 id="mappingTitle">肌群映射</h3>
+        <p class="mpr" id="mappingInfo"></p>
+        <p class="mpr">为每个肌群选择一个参与角色。只有已知的变式需要填写。</p>
+        <div id="mappingFields"></div>
+        <div class="tplbtns">
+          <button type="submit" class="mini" value="item">确认本条映射</button>
+          <button type="submit" class="mini" value="future">仅保存为未来默认</button>
+        </div>
+      </form>
     </div>
 
     <div class="restbar" id="restBar" hidden>
@@ -974,6 +998,179 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
   ];
   const SEED_MAP = new Map(SEED);
 
+  // 顺序对应 v1 分类规范。编号只用于下方目录，存档使用固定英文 ID。
+  const MUSCLES = [
+    ['upper_chest', '上胸', '胸'], ['sternocostal_chest', '中下胸', '胸'],
+    ['latissimus', '背阔肌', '背'], ['upper_back', '上背', '背'],
+    ['upper_trapezius', '上斜方肌', '背'], ['erector_spinae', '竖脊肌', '背'],
+    ['front_deltoid', '三角肌前束', '肩'], ['lateral_deltoid', '三角肌中束', '肩'],
+    ['rear_deltoid', '三角肌后束', '肩'], ['elbow_flexors', '肘屈肌群', '臂'],
+    ['triceps', '肱三头肌', '臂'], ['forearm', '前臂肌群', '臂'],
+    ['rectus_femoris', '股直肌', '腿'], ['vasti', '股肌群', '腿'],
+    ['hamstrings', '腘绳肌', '腿'], ['hip_adductors', '髋内收肌群', '腿'],
+    ['gluteus_maximus', '臀大肌', '臀'], ['hip_abductors', '髋外展肌群', '臀'],
+    ['gastrocnemius', '腓肠肌', '小腿'], ['soleus', '比目鱼肌', '小腿'],
+    ['rectus_abdominis', '腹直肌', '核心'], ['obliques', '腹斜肌群', '核心'],
+    ['deep_core', '深层核心', '核心'],
+  ];
+  const MUSCLE_BY_ID = new Map(MUSCLES.map(([id, label, group]) => [id, { label, group }]));
+  const MUSCLE_ROLES = { primary: '主要', secondary: '次要', stabilizer: '稳定' };
+  const TRAINING_TYPES = { resistance: '抗阻', stability: '核心稳定', cardio: '有氧' };
+  const MAPPING_STATUS = { suggested: '标准建议', confirmed: '已确认', unresolved: '待确认' };
+  const FUNCTION_TAGS = {
+    trunk_stability: '躯干稳定', shoulder_stability: '肩关节稳定', isometric: '等长训练',
+    trunk_flexion: '躯干屈曲', posterior_pelvic_tilt: '骨盆后倾', hip_flexion: '髋屈曲',
+    pelvic_control: '骨盆控制', anti_extension: '抗伸展', anti_lateral_flexion: '抗侧屈',
+    rotation: '旋转', anti_rotation: '抗旋转', lateral_flexion: '侧屈', conditioning: '体能',
+  };
+  const VARIANT_OPTIONS = {
+    equipment: { label: '器械', values: { barbell: '杠铃', dumbbell: '哑铃', smith: '史密斯', machine: '器械', cable: '绳索', bodyweight: '自重', band: '弹力带', plate_loaded: '板载器械' } },
+    gripWidth: { label: '握距', values: { narrow: '窄握', standard: '常规', wide: '宽握' } },
+    gripType: { label: '握法', values: { pronated: '正握', supinated: '反握', neutral: '中立握' } },
+    angle: { label: '角度', values: { flat: '水平', incline: '上斜', decline: '下斜', vertical: '垂直' } },
+    elbowPath: { label: '肘部轨迹', values: { tucked: '夹肘', flared: '展肘' } },
+    support: { label: '支撑', values: { chest_supported: '胸部支撑', back_supported: '背部支撑', unsupported: '无支撑' } },
+    position: { label: '姿势', values: { seated: '坐姿', standing: '站姿', prone: '俯卧', supine: '仰卧' } },
+    laterality: { label: '侧别', values: { unilateral: '单侧', bilateral: '双侧' } },
+    countingMode: { label: '计数方式', values: { standard: '常规', timed: '计时', composite: '复合计数' } },
+  };
+
+  // 家族、名称:具体动作 ID、三个参与角色、待细分部位、功能、训练类型。
+  const EXERCISE_V1 = [
+    ['horizontal_press', '卧推:bench_press 哑铃卧推:dumbbell_bench_press 史密斯卧推:smith_bench_press 地板卧推:floor_press', '1 2', '7 11'],
+    ['horizontal_press', '单臂哑铃卧推:single_arm_dumbbell_bench_press', '1 2', '7 11', '', '', 'trunk_stability'],
+    ['incline_press', '上斜卧推:incline_bench_press 上斜哑铃卧推:incline_dumbbell_press 上斜哑铃推:incline_dumbbell_press 上斜器械推胸:incline_machine_press 史密斯上斜卧推:incline_smith_press 单臂上斜哑铃推胸:single_arm_incline_dumbbell_press', '1', '2 7 11'],
+    ['decline_press', '下斜卧推:decline_bench_press', '2', '1 7 11'],
+    ['chest_press', '器械推胸:machine_chest_press 悍马机推胸:hammer_machine_chest_press', '', '7 11', '', '胸'],
+    ['chest_fly', '哑铃飞鸟:dumbbell_fly 器械夹胸:machine_fly 蝴蝶机夹胸:pec_deck_fly 器械飞鸟:machine_fly', '1 2', '7'],
+    ['chest_fly', '绳索夹胸:cable_fly 弹力带夹胸:band_fly', '', '7', '', '胸'],
+    ['chest_fly', '上斜哑铃飞鸟:incline_dumbbell_fly', '1', '2 7'],
+    ['dip', '双杠臂屈伸:dip 负重双杠臂屈伸:weighted_dip 辅助双杠臂屈伸:assisted_dip', '2 11', '7'],
+    ['push_up', '俯卧撑:push_up 宽距俯卧撑:wide_push_up', '1 2', '7 11', '', '', 'trunk_stability'],
+    ['push_up', '上斜俯卧撑:hands_elevated_push_up', '2', '7 11'],
+    ['push_up', '下斜俯卧撑:feet_elevated_push_up', '1', '2 7 11'],
+    ['push_up', '钻石俯卧撑:diamond_push_up', '1 2 11', '7', '', '', 'trunk_stability'],
+    ['horizontal_press', '弹力带推胸:band_chest_press', '1 2', '7 11'],
+    ['pullover', '哑铃仰卧上拉:dumbbell_pullover', '', '', '', '胸 背'],
+    ['vertical_pull', '引体向上:pull_up 反手引体向上:chin_up 辅助引体向上:assisted_pull_up 弹力带辅助引体:band_assisted_pull_up 高位下拉:lat_pulldown 窄距下拉:close_grip_pulldown 器械高位下拉:machine_lat_pulldown 弹力带下拉:band_pulldown', '3', '4 10'],
+    ['straight_arm_pull', '直臂下拉:straight_arm_pulldown 直臂下压:straight_arm_pressdown', '3', '', '', '', 'trunk_stability'],
+    ['horizontal_row', '杠铃划船:barbell_row 潘德雷划船:pendlay_row', '', '10', '6', '背', 'trunk_stability'],
+    ['horizontal_row', '哑铃划船:dumbbell_row 单臂哑铃划船:single_arm_dumbbell_row 坐姿划船:seated_row 坐姿绳索划船:seated_cable_row 悍马机划船:hammer_machine_row T杠划船:t_bar_row T杠反手划船:reverse_t_bar_row 哑铃反手划船:reverse_dumbbell_row 弹力带划船:band_row 反向划船:inverted_row', '', '10', '', '背'],
+    ['face_pull', '面拉:face_pull 弹力带面拉:band_face_pull', '4 9', '', '', '', 'shoulder_stability'],
+    ['deadlift', '硬拉:deadlift', '14 17', '15 16', '6 12', '', 'trunk_stability'],
+    ['back_extension', '山羊挺身:back_extension', '', '', '', '背 臀'],
+    ['shrug', '耸肩:shrug', '5', '', '12'],
+    ['back_extension', '超人式:superman', '6', '17', '', '', 'trunk_stability'],
+    ['squat', '深蹲:squat 前蹲:front_squat 史密斯深蹲:smith_squat 弹力带深蹲:band_squat 泽奇深蹲:zercher_squat', '14 17', '13 16', '', '', 'trunk_stability'],
+    ['supported_knee_hip_extension', '哈克深蹲:hack_squat 腿举:leg_press 单腿腿举:single_leg_press', '14', '13 16 17'],
+    ['split_squat', '保加利亚分腿蹲:bulgarian_split_squat 箭步蹲:lunge 史密斯箭步蹲:smith_lunge 史密斯分腿蹲:smith_split_squat', '14 17', '16', '18', '', 'trunk_stability'],
+    ['hip_hinge', '罗马尼亚硬拉:romanian_deadlift 直腿硬拉:stiff_leg_deadlift', '15 17', '16', '6 12', '', 'trunk_stability'],
+    ['knee_flexion', '腿弯举:leg_curl 坐姿腿弯举:seated_leg_curl', '15', '19'],
+    ['knee_extension', '腿屈伸:leg_extension', '13 14'],
+    ['hip_adduction', '髋内收:hip_adduction 器械髋内收:machine_hip_adduction', '16'],
+    ['squat', '靠墙静蹲:wall_sit', '14', '13 17', '', '', 'isometric'],
+    ['hip_abduction', '弹力带侧步:band_lateral_walk', '18', '', '', '', 'trunk_stability'],
+    ['hip_bridge', '单腿臀桥:single_leg_glute_bridge', '17', '15', '18', '', 'trunk_stability'],
+    ['step_up', '台阶蹲:step_up 杠铃登台阶:barbell_step_up 弹力带登台阶:band_step_up', '14 17', '', '18'],
+    ['squat', '杰斐逊蹲:jefferson_squat', '', '', '', '腿 臀'],
+    ['hip_bridge', '臀推:hip_thrust 臀桥:glute_bridge 杠铃臀桥:barbell_glute_bridge', '17', '15', '', '', 'trunk_stability'],
+    ['hip_abduction', '髋外展:hip_abduction', '18'],
+    ['deadlift', '相扑硬拉:sumo_deadlift', '14 16 17', '15', '6 12', '', 'trunk_stability'],
+    ['hip_hinge', '单腿硬拉:single_leg_deadlift', '15 17', '', '18', '', 'trunk_stability'],
+    ['hip_hinge', '直腿早安式:straight_leg_good_morning 弹力带直腿硬拉:band_stiff_leg_deadlift', '15 17', '16', '6', '', 'trunk_stability'],
+    ['hip_hinge', '坐姿早安式:seated_good_morning', '', '', '', '臀 背'],
+    ['split_squat', '杠铃侧弓步:barbell_lateral_lunge', '14 16 17', '', '18'],
+    ['split_squat', '后撤步箭步蹲:reverse_lunge', '14 17', '16', '18'],
+    ['hip_extension', '长凳髋伸:bench_hip_extension 弹力带俯身髋伸:band_bent_over_hip_extension', '17', '15', '', '', 'trunk_stability'],
+    ['hip_extension', '弹力带拉力:band_pull 绳索拉力:cable_pull', '', '', '', '臀'],
+    ['calf_raise', '站姿提踵:standing_calf_raise 杠铃站姿提踵:barbell_standing_calf_raise 哑铃站姿提踵:dumbbell_standing_calf_raise 史密斯提踵:smith_calf_raise 绳索站姿提踵:cable_standing_calf_raise 驴式提踵:donkey_calf_raise 提踵:calf_raise 单腿提踵:single_leg_calf_raise 腿举提踵:leg_press_calf_raise', '19 20'],
+    ['calf_raise', '坐姿提踵:seated_calf_raise 单腿坐姿提踵:single_leg_seated_calf_raise', '20', '19'],
+    ['ankle_dorsiflexion', '反向提踵:reverse_calf_raise', '', '', '', '小腿'],
+    ['overhead_press', '肩推:shoulder_press 哑铃肩推:dumbbell_shoulder_press 阿诺德推举:arnold_press 史密斯肩推:smith_shoulder_press 器械推肩:machine_shoulder_press 弹力带肩推:band_shoulder_press', '7 8', '5 11'],
+    ['lateral_raise', '侧平举:lateral_raise 单臂哑铃侧平举:single_arm_dumbbell_lateral_raise 绳索侧平举:cable_lateral_raise 器械侧平举:machine_lateral_raise 弹力带侧平举:band_lateral_raise 单臂绳索侧平举:single_arm_cable_lateral_raise', '8', '5'],
+    ['front_raise', '前平举:front_raise 弹力带前平举:band_front_raise', '7', '1'],
+    ['rear_delt_fly', '后束飞鸟:rear_delt_fly 反向飞鸟:rear_delt_fly 器械后束飞鸟:machine_rear_delt_fly 绳索高位反向飞鸟:high_cable_rear_delt_fly 弹力带反向飞鸟:band_rear_delt_fly', '9', '4'],
+    ['upright_row', '直立划船:upright_row', '5 8', '10'],
+    ['elbow_curl', '弯举:curl 杠铃弯举:barbell_curl 哑铃弯举:dumbbell_curl 牧师凳弯举:preacher_curl 集中弯举:concentration_curl 绳索弯举:cable_curl 器械弯举:machine_curl 弹力带弯举:band_curl', '10', '12'],
+    ['elbow_curl', '锤式弯举:hammer_curl 绳索锤式弯举:cable_hammer_curl 交叉锤式弯举:cross_body_hammer_curl 反握弯举:reverse_curl', '10 12'],
+    ['elbow_pressdown', '绳索下压:cable_pressdown 单臂绳索下压:single_arm_cable_pressdown 器械下压:machine_pressdown 弹力带下压:band_pressdown', '11'],
+    ['elbow_extension', '过顶臂屈伸:overhead_triceps_extension 仰卧臂屈伸:lying_triceps_extension 哑铃颈后臂屈伸:overhead_dumbbell_triceps_extension 单臂仰卧臂屈伸:single_arm_lying_triceps_extension', '11'],
+    ['horizontal_press', '窄距卧推:close_grip_bench_press', '1 2 11', '7'],
+    ['trunk_flexion', '卷腹:crunch 绳索卷腹:cable_crunch 器械卷腹:machine_crunch', '21', '', '', '', 'trunk_flexion'],
+    ['trunk_flexion', '反向卷腹:reverse_crunch', '21', '', '', '', 'posterior_pelvic_tilt'],
+    ['leg_raise', '仰卧举腿:lying_leg_raise 悬垂举腿:hanging_leg_raise 罗马椅举腿:roman_chair_leg_raise', '', '', '', '核心', 'hip_flexion pelvic_control'],
+    ['anti_extension', '平板支撑:plank 健腹轮:ab_wheel', '21', '', '', '', 'anti_extension', 'stability'],
+    ['anti_lateral_flexion', '侧平板:side_plank', '22', '', '', '', 'anti_lateral_flexion', 'stability'],
+    ['trunk_rotation', '俄罗斯转体:russian_twist', '22', '', '', '', 'rotation'],
+    ['trunk_stability', '登山跑:mountain_climber', '', '', '', '核心', 'conditioning', 'stability'],
+    ['anti_extension', '死虫:dead_bug', '', '', '23', '', 'anti_extension', 'stability'],
+    ['anti_rotation', '鸟狗式:bird_dog', '', '', '23', '', 'anti_rotation anti_extension', 'stability'],
+    ['trunk_flexion', '空中自行车:bicycle_crunch', '21 22', '', '', '', 'trunk_flexion rotation'],
+    ['trunk_flexion', '触踝卷腹:heel_touch_crunch', '21 22', '', '', '', 'trunk_flexion lateral_flexion'],
+    ['anti_rotation', 'Pallof_推举:pallof_press', '22', '', '23', '', 'anti_rotation', 'stability'],
+    ['lateral_flexion', '绳索侧屈:cable_side_bend', '22', '', '', '', 'lateral_flexion'],
+    ['anti_rotation', '跪姿平板撑肩:kneeling_plank_shoulder_tap', '', '', '23', '', 'anti_rotation', 'stability'],
+    ['cardio', '快走:brisk_walk 爬坡快走:incline_walk 跑步机:treadmill 椭圆机:elliptical 楼梯机:stair_machine 动感单车:spin_bike 划船机:rowing_machine 跳绳:jump_rope 爬楼:stairs', '', '', '', '', '', 'cardio'],
+    ['cardio', '开合跳:jumping_jack 波比跳:burpee 高抬腿:high_knees 滑冰跳:skater_jump 星星跳:star_jump 半蹲跳:squat_jump 熊爬:bear_crawl', '', '', '', '', 'conditioning', 'cardio'],
+  ];
+  const words = (s = '') => s ? s.split(' ') : [];
+  const muscleIds = (s) => words(s).map((n) => MUSCLES[Number(n) - 1][0]);
+  const exerciseCatalogue = new Map();
+  for (const [familyId, entries, primary, secondary, stabilizer, groups, tags, trainingType = 'resistance'] of EXERCISE_V1) {
+    for (const entry of words(entries)) {
+      const [encodedName, exerciseId] = entry.split(':');
+      exerciseCatalogue.set(encodedName.replaceAll('_', ' '), {
+        familyId, exerciseId, trainingType,
+        muscles: { primary: muscleIds(primary), secondary: muscleIds(secondary), stabilizer: muscleIds(stabilizer) },
+        unresolvedGroups: words(groups), functionTags: words(tags),
+        mappingStatus: groups ? 'unresolved' : 'suggested', mappingVersion: 1,
+      });
+    }
+  }
+
+  const EXERCISE_ALIASES = new Map([
+    ['杠铃平板卧推', ['卧推', { equipment: 'barbell', angle: 'flat' }]],
+    ['上斜杠铃卧推', ['上斜卧推', { equipment: 'barbell', angle: 'incline' }]],
+    ['坐姿哑铃推肩', ['哑铃肩推', { position: 'seated' }, { exerciseId: 'seated_dumbbell_shoulder_press' }]],
+    ['坐姿器械推胸', ['器械推胸', { equipment: 'machine', position: 'seated' }]],
+    ['胸推', ['器械推胸', {}, { exerciseId: 'chest_press_unspecified' }]],
+    ['flex推胸', ['器械推胸', { equipment: 'machine' }]],
+    ['蝴蝶机反向飞鸟', ['器械后束飞鸟', { equipment: 'machine' }]],
+    ['哑铃飞鸟（早期记录，具体变式待核）', ['哑铃飞鸟', { equipment: 'dumbbell' }, {
+      muscles: { primary: [], secondary: [], stabilizer: [] }, unresolvedGroups: ['胸'], mappingStatus: 'unresolved',
+    }]],
+    ['宽握坐姿划船', ['坐姿划船', { gripWidth: 'wide', position: 'seated' }, {
+      exerciseId: 'wide_grip_seated_row', muscles: { primary: muscleIds('4'), secondary: muscleIds('3 9 10'), stabilizer: [] },
+      unresolvedGroups: [], mappingStatus: 'suggested',
+    }]],
+    ['中立握坐姿划船', ['坐姿划船', { gripType: 'neutral', position: 'seated' }, { exerciseId: 'neutral_grip_seated_row' }]],
+    ['坐姿器械划船', ['坐姿划船', { equipment: 'machine', position: 'seated' }, { exerciseId: 'machine_row' }]],
+    ['坐姿器械划船（肘贴身）', ['坐姿划船', { equipment: 'machine', position: 'seated', elbowPath: 'tucked' }, {
+      exerciseId: 'tucked_machine_row', muscles: { primary: muscleIds('3'), secondary: muscleIds('4 10'), stabilizer: [] },
+      unresolvedGroups: [], mappingStatus: 'suggested',
+    }]],
+    ['中立握高位下拉', ['高位下拉', { gripType: 'neutral' }, { exerciseId: 'neutral_grip_pulldown' }]],
+    ['板载式高位下拉', ['高位下拉', { equipment: 'plate_loaded' }, { exerciseId: 'plate_loaded_pulldown' }]],
+    ['坐姿弯举', ['弯举', { position: 'seated' }, { exerciseId: 'seated_curl' }]],
+    ['器械二头弯举', ['器械弯举', { equipment: 'machine' }]],
+    ['哑铃锤式弯举', ['锤式弯举', { equipment: 'dumbbell' }, { exerciseId: 'dumbbell_hammer_curl' }]],
+    ['交替哑铃锤式弯举', ['锤式弯举', { equipment: 'dumbbell', laterality: 'unilateral' }, { exerciseId: 'alternating_dumbbell_hammer_curl' }]],
+    ['锤式弯矩', ['锤式弯举', {}, {
+      exerciseId: 'suspected_hammer_curl', muscles: { primary: [], secondary: [], stabilizer: [] },
+      unresolvedGroups: ['臂'], mappingStatus: 'unresolved',
+    }]],
+    ['三头下压', ['绳索下压', {}, { exerciseId: 'pressdown_unspecified' }]],
+    ['过顶哑铃臂屈伸', ['哑铃颈后臂屈伸', { equipment: 'dumbbell' }]],
+    ['杠铃深蹲', ['深蹲', { equipment: 'barbell' }, { exerciseId: 'barbell_squat' }]],
+    ['坐姿腿伸展', ['腿屈伸', { position: 'seated' }]],
+    ['坐姿腿屈伸', ['腿屈伸', { position: 'seated' }]],
+    ['俯卧腿弯举', ['腿弯举', { position: 'prone' }, { exerciseId: 'lying_leg_curl' }]],
+    ['死虫式', ['死虫', {}]],
+    ['Pallof Press（复合计数版本）', ['Pallof 推举', { countingMode: 'composite' }, { exerciseId: 'pallof_press_composite' }]],
+    ['爬坡', ['爬坡快走', {}, { exerciseId: 'incline_cardio_unspecified', mappingStatus: 'unresolved' }]],
+    ['楼梯', ['爬楼', {}, { exerciseId: 'stairs_unspecified', mappingStatus: 'unresolved' }]],
+  ]);
+
   /* 次要部位：复合动作顺带练到的部位（最多 2 个） */
   const SEED_ALSO = {
     卧推: ['肩', '臂'], 上斜卧推: ['肩', '臂'], 下斜卧推: ['臂'], 哑铃卧推: ['肩', '臂'],
@@ -1088,7 +1285,8 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
   /* ---- 存档格式版本 ----
      每次改动存档结构就把 SCHEMA +1，并在 MIGRATIONS 里补一步。
      没有 schemaVersion 的旧存档一律视为 1。 */
-  const SCHEMA = 4;
+  // 同一存档键继续参与跨标签版本检查。旧版读到较新 schema 会暂停写入。
+  const SCHEMA = 5;
   const isRecord = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
   const own = (obj, key) => Object.prototype.hasOwnProperty.call(obj, key);
   const validPlanId = (id) => typeof id === 'string' && /^[A-Za-z0-9_-]{1,20}$/.test(id) && !own(Object.prototype, id);
@@ -1105,6 +1303,131 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
   }
 
   const feedbackScore = (v) => Number.isInteger(v) && v >= 0 && v <= 10 ? v : null;
+  const muscleFeedbackKeys = [...PARTS, ...MUSCLE_BY_ID.keys()];
+  const muscleLabel = (id) => MUSCLE_BY_ID.get(id)?.label || id;
+  const mappingKeys = ['familyId', 'exerciseId', 'trainingType', 'muscles', 'variant',
+    'mappingStatus', 'mappingVersion', 'unresolvedGroups', 'functionTags', 'mappingNote'];
+
+  function normalizeMapping(raw, issues = null) {
+    if (!isRecord(raw) || !mappingKeys.some((key) => own(raw, key))) return null;
+    const validId = (id) => typeof id === 'string' && /^[a-z0-9_]{1,80}$/.test(id);
+    const seen = new Set();
+    let invalid = false;
+    function list(value, allowed) {
+      if (value === undefined) return [];
+      if (!Array.isArray(value)) { invalid = true; return []; }
+      const valid = [...new Set(value.filter(allowed))];
+      if (valid.length !== value.length) invalid = true;
+      return valid;
+    }
+    const knownKey = (obj, key) => typeof key === 'string' && own(obj, key);
+    const trainingType = knownKey(TRAINING_TYPES, raw.trainingType) ? raw.trainingType : 'resistance';
+    invalid ||= trainingType !== raw.trainingType || !isRecord(raw.muscles) ||
+      !knownKey(MAPPING_STATUS, raw.mappingStatus) || !Number.isSafeInteger(raw.mappingVersion) || raw.mappingVersion < 1;
+    const muscles = {};
+    for (const role of Object.keys(MUSCLE_ROLES)) {
+      muscles[role] = list(raw.muscles?.[role], (id) => {
+        if (trainingType === 'cardio' || !MUSCLE_BY_ID.has(id) || seen.has(id)) return false;
+        seen.add(id);
+        return true;
+      });
+    }
+    const unresolvedGroups = list(raw.unresolvedGroups, (p) => p !== '有氧' && PARTS.includes(p));
+    const functionTags = list(raw.functionTags, (tag) => typeof tag === 'string' && own(FUNCTION_TAGS, tag));
+    const variant = {};
+    if (isRecord(raw.variant)) {
+      for (const [key, value] of Object.entries(raw.variant)) {
+        if (own(VARIANT_OPTIONS, key) && typeof value === 'string' && own(VARIANT_OPTIONS[key].values, value)) {
+          variant[key] = value;
+        } else invalid = true;
+      }
+    } else if (raw.variant !== undefined) invalid = true;
+    const out = {};
+    for (const key of ['familyId', 'exerciseId']) {
+      if (validId(raw[key])) out[key] = raw[key];
+      else if (raw[key] !== undefined) invalid = true;
+    }
+    if (typeof raw.mappingNote === 'string' && raw.mappingNote.trim()) out.mappingNote = raw.mappingNote;
+    else if (raw.mappingNote !== undefined && typeof raw.mappingNote !== 'string') invalid = true;
+    if (raw.mappingStatus === 'confirmed' && (unresolvedGroups.length ||
+      (trainingType === 'resistance' && !muscles.primary.length))) invalid = true;
+    if (issues && invalid) issues.fields += 1;
+    return { ...out, trainingType, muscles, variant, unresolvedGroups, functionTags,
+      mappingStatus: invalid || unresolvedGroups.length || (trainingType === 'resistance' && !muscles.primary.length)
+        ? 'unresolved' : raw.mappingStatus,
+      mappingVersion: Number.isSafeInteger(raw.mappingVersion) && raw.mappingVersion > 0 ? raw.mappingVersion : 1 };
+  }
+
+  function catalogueVariant(name) {
+    const variant = {};
+    const known = [
+      ['equipment', [['史密斯', 'smith'], ['弹力带', 'band'], ['杠铃', 'barbell'], ['哑铃', 'dumbbell'],
+        ['绳索', 'cable'], ['器械', 'machine'], ['悍马机', 'machine'], ['俯卧撑', 'bodyweight']]],
+      ['gripWidth', [['窄距', 'narrow'], ['宽距', 'wide']]],
+      ['gripType', [['反手', 'supinated'], ['反握', 'supinated']]],
+      ['angle', [['上斜', 'incline'], ['下斜', 'decline']]],
+      ['position', [['坐姿', 'seated'], ['站姿', 'standing'], ['仰卧', 'supine'], ['俯卧举', 'prone']]],
+      ['laterality', [['单臂', 'unilateral'], ['单腿', 'unilateral']]],
+    ];
+    for (const [key, patterns] of known) {
+      const match = patterns.find(([word]) => name.includes(word));
+      if (match) variant[key] = match[1];
+    }
+    return variant;
+  }
+
+  function suggestedMapping(name, part, unit) {
+    const alias = EXERCISE_ALIASES.get(name);
+    const namedRow = !alias && typeof name === 'string' && /^(.*?)[（(](肘贴身|夹肘|展肘)[）)]$/.exec(name);
+    const rowBase = namedRow && (EXERCISE_ALIASES.get(namedRow[1])?.[0] || namedRow[1]);
+    const hasRowPath = rowBase && exerciseCatalogue.get(rowBase)?.familyId === 'horizontal_row';
+    const canonical = alias?.[0] || (hasRowPath ? rowBase : name);
+    const standard = exerciseCatalogue.get(canonical);
+    const variant = standard ? { ...catalogueVariant(canonical), ...alias?.[1] } : {};
+    if (!variant.countingMode && (unit === '秒' || unit === '分')) variant.countingMode = 'timed';
+    if (standard) {
+      const mapping = { ...standard, ...alias?.[2], variant };
+      if (hasRowPath) {
+        const tucked = namedRow[2] !== '展肘';
+        Object.assign(variant, EXERCISE_ALIASES.get(namedRow[1])?.[1], { elbowPath: tucked ? 'tucked' : 'flared' });
+        mapping.exerciseId = (EXERCISE_ALIASES.get(namedRow[1])?.[2]?.exerciseId || standard.exerciseId) + '_' + variant.elbowPath;
+        mapping.muscles = { ...standard.muscles, ...rowPathMuscles(variant.elbowPath) };
+        mapping.unresolvedGroups = [];
+        mapping.mappingStatus = 'suggested';
+      }
+      if (canonical === '反向提踵') mapping.mappingNote = '若为踝背屈，当前模型未覆盖胫骨前肌。';
+      return mapping;
+    }
+    return {
+      trainingType: part === '有氧' ? 'cardio' : 'resistance',
+      muscles: { primary: [], secondary: [], stabilizer: [] }, variant,
+      mappingStatus: 'unresolved', mappingVersion: 1, functionTags: [],
+      unresolvedGroups: PARTS.includes(part) && part !== '有氧' ? [part] : [],
+      mappingNote: '动作不在标准库中，细分归属待确认。',
+    };
+  }
+
+  function rowPathMuscles(path) {
+    return path === 'tucked' ? { primary: muscleIds('3'), secondary: muscleIds('4 10') }
+      : { primary: muscleIds('4 9'), secondary: muscleIds('3 10') };
+  }
+
+  function mappingOf(item) {
+    return own(item, 'mappingVersion') ? item : suggestedMapping(item.name, item.part, item.unit);
+  }
+
+  function mappingForNew(name, part, unit) {
+    const current = own(state.exerciseMappings, name) ? state.exerciseMappings[name] : null;
+    const mapping = current ? { ...current, variant: { ...current.variant } } : suggestedMapping(name, part, unit);
+    if (!mapping.variant.countingMode && (unit === '秒' || unit === '分')) mapping.variant.countingMode = 'timed';
+    return normalizeMapping(mapping);
+  }
+
+  function mappingSnapshot(item) {
+    const mapping = mappingOf(item);
+    return normalizeMapping(Object.fromEntries(mappingKeys.filter((key) => own(mapping, key))
+      .map((key) => [key, mapping[key]])));
+  }
 
   function painSite(v) {
     const site = typeof v === 'string' ? v.trim() : '';
@@ -1145,10 +1468,10 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
     const muscleFeedback = raw?.post?.muscleFeedback;
     out.post.muscleFeedback = {};
     if (issues && muscleFeedback != null && (!isRecord(muscleFeedback) ||
-      Object.entries(muscleFeedback).some(([part, value]) => !PARTS.includes(part) ||
+      Object.entries(muscleFeedback).some(([part, value]) => !muscleFeedbackKeys.includes(part) ||
         (value != null && feedbackScore(value) === null)))) issues.fields += 1;
     if (muscleFeedback && typeof muscleFeedback === 'object' && !Array.isArray(muscleFeedback)) {
-      for (const part of PARTS) {
+      for (const part of muscleFeedbackKeys) {
         const score = feedbackScore(muscleFeedback[part]);
         if (score !== null) out.post.muscleFeedback[part] = score;
       }
@@ -1212,6 +1535,8 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
         if (s && typeof s === 'object' && s.feedback == null) s.feedback = normalizeFeedback();
       }
     },
+    // 4 -> 5：分类为可选快照。历史缺失映射则读取固定 v1 建议。
+    5: () => {},
   };
 
   function migrate(raw) {
@@ -1245,7 +1570,7 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
     }
     if (d.schemaVersion > SCHEMA) throw new Error('存档来自较新版本，请使用支持该版本的应用');
     if ((own(d, 'plan') && !Array.isArray(d.plan)) ||
-      ['exercises', 'templates', 'overrides'].some((key) => own(d, key) && !isRecord(d[key]))) {
+      ['exercises', 'templates', 'overrides', 'exerciseMappings'].some((key) => own(d, key) && !isRecord(d[key]))) {
       throw new Error('训练配置结构无效');
     }
   }
@@ -1265,6 +1590,12 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
     const sessions = Object.create(null);
     const exercises = Object.create(null);
     const templates = Object.create(null);
+    const exerciseMappings = Object.create(null);
+    for (const [name, raw] of Object.entries(d?.exerciseMappings || {})) {
+      const mapping = normalizeMapping(raw, issues);
+      if (mapping && name.trim()) exerciseMappings[name] = mapping;
+      else issues.fields += 1;
+    }
 
     const plan = [];
     const seen = new Set();
@@ -1300,7 +1631,7 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
           const unit = (it.unit === '秒' || it.unit === '分' || it.unit === '次') ? it.unit : inferUnit(it.name, it.part);
           const sets = normalizeSets(it.sets, unit, issues);
           if (!sets.length) { issues.actions += 1; continue; }
-          const nm = it.name.slice(0, 20);
+          const nm = it.name;
           const pt = PARTS.indexOf(it.part) !== -1 ? it.part : (SEED_MAP.get(it.name) || '其他');
           items.push({
             name: nm,
@@ -1309,9 +1640,10 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
               .filter((p) => PARTS.indexOf(p) !== -1 && p !== pt).slice(0, 2),
             assist: typeof it.assist === 'boolean' ? it.assist : isAssistName(nm),
             unit: unit,
-            note: '',
+            note: typeof it.note === 'string' ? it.note : '',
             ...(Number.isInteger(it.warm) && it.warm > 0 && it.warm <= 4 ? { warm: it.warm } : {}),
             sets: sets,
+            ...normalizeMapping(it, issues),
           });
         }
         if (items.length) templates[t] = { items: items, updatedAt: timestamp(v.updatedAt) };
@@ -1321,7 +1653,7 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
     if (d && d.exercises && typeof d.exercises === 'object') {
       for (const k of Object.keys(d.exercises)) {
         const p = d.exercises[k];
-        if (PARTS.indexOf(p) !== -1) exercises[String(k).slice(0, 20)] = p;
+        if (PARTS.indexOf(p) !== -1) exercises[k] = p;
       }
     }
     if (d && d.sessions && typeof d.sessions === 'object') {
@@ -1348,7 +1680,7 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
           const unit = (it.unit === '秒' || it.unit === '分' || it.unit === '次') ? it.unit : inferUnit(it.name, it.part);
           const sets = normalizeSets(it.sets, unit, issues);
           if (!sets.length) { issues.actions += 1; continue; }
-          const nm = it.name.slice(0, 20);
+          const nm = it.name;
           const pt = PARTS.indexOf(it.part) !== -1 ? it.part : (SEED_MAP.get(it.name) || '其他');
           items.push({
             name: nm,
@@ -1357,8 +1689,9 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
               .filter((p) => PARTS.indexOf(p) !== -1 && p !== pt).slice(0, 2),
             assist: typeof it.assist === 'boolean' ? it.assist : isAssistName(nm),
             unit: unit,
-            note: typeof it.note === 'string' ? it.note.slice(0, 80) : '',
+            note: typeof it.note === 'string' ? it.note : '',
             sets: sets,
+            ...normalizeMapping(it, issues),
           });
         }
         const updatedAt = timestamp(v.updatedAt);
@@ -1411,10 +1744,11 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
     const overrides = Object.create(null);
     if (d && d.overrides && typeof d.overrides === 'object') {
       Object.keys(d.overrides).forEach((k) => {
-        if (PARTS.indexOf(d.overrides[k]) !== -1) overrides[String(k).slice(0, 20)] = d.overrides[k];
+        if (PARTS.indexOf(d.overrides[k]) !== -1) overrides[k] = d.overrides[k];
       });
     }
-    return { schemaVersion: SCHEMA, plan: plan, abOn: abOn, overrides: overrides, sessions: sessions, exercises: exercises, templates: templates };
+    return { schemaVersion: SCHEMA, plan: plan, abOn: abOn, overrides: overrides, sessions: sessions,
+      exercises: exercises, templates: templates, exerciseMappings };
   }
 
   let trainingRaw = null;
@@ -1474,6 +1808,7 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
   let expanded = -1;
   let addOpen = false;
   let addPart = '胸';
+  const addFilter = { muscle: '', secondary: false };
   let addMode = '力';
   let addUnit = '秒';
 
@@ -1921,6 +2256,8 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
           '<button type="button" class="mini" data-act="moveDown" data-i="' + i + '"' +
             (i >= cur().items.length - 1 ? ' disabled' : '') + ' aria-label="下移" title="下移">↓</button>' +
           '<button type="button" class="mini" data-act="part" data-i="' + i + '">改部位</button>' +
+          '<button type="button" class="mini" data-act="mapping" data-i="' + i + '">肌群 · ' +
+            MAPPING_STATUS[mappingOf(it).mappingStatus] + '</button>' +
           '<button type="button" class="mini" data-act="chart" data-i="' + i + '">趋势</button>' +
           '<input class="note" data-i="' + i + '" data-f="note" value="' + esc(it.note) + '" placeholder="备注（可选）">' +
           '<button type="button" class="mini danger" data-act="delItem" data-i="' + i + '">删除动作</button>' +
@@ -1930,27 +2267,167 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
   }
 
   function partOf(name) {
-    return state.overrides[name] || SEED_MAP.get(name) || state.exercises[name] || null;
+    return state.overrides[name] || SEED_MAP.get(name) || state.exercises[name] ||
+      SEED_MAP.get(EXERCISE_ALIASES.get(name)?.[0]) || null;
   }
 
-  function datalist(part) {
-    const names = {};
-    SEED.forEach((s) => { if (!part || partOf(s[0]) === part) names[s[0]] = 1; });
-    Object.keys(state.exercises).forEach((n) => {
-      if (!part || partOf(n) === part) names[n] = 1;
+  function exerciseChoices(part, filter = {}) {
+    const names = new Set([...SEED_MAP.keys(), ...Object.keys(state.exercises),
+      ...Object.keys(state.overrides), ...exerciseCatalogue.keys(), ...EXERCISE_ALIASES.keys(),
+      ...Object.keys(state.exerciseMappings)]);
+    return [...names].map((name) => {
+      const nav = partOf(name);
+      return { name, nav, mapping: state.exerciseMappings[name] || suggestedMapping(name, nav) };
+    }).filter(({ nav, mapping }) => {
+      const { primary, secondary } = mapping.muscles;
+      if (filter.muscle) return primary.includes(filter.muscle) ||
+        (filter.secondary && secondary.includes(filter.muscle));
+      return nav === part || (part === '有氧' && mapping.trainingType === 'cardio') ||
+        primary.some((id) => MUSCLE_BY_ID.get(id).group === part);
     });
-    return Object.keys(names).map((n) => '<option value="' + esc(n) + '">').join('');
   }
 
-  function quickList(part) {
-    const names = {};
-    SEED.forEach((s) => { if (partOf(s[0]) === part) names[s[0]] = 1; });
-    Object.keys(state.exercises).forEach((n) => {
-      if (partOf(n) === part) names[n] = 1;
-    });
-    return Object.keys(names).map((n) =>
-      '<button type="button" class="qchip" data-name="' + esc(n) + '">' + esc(n) + '</button>').join('');
+  function datalist(part, filter) {
+    return exerciseChoices(part, filter).map(({ name }) => '<option value="' + esc(name) + '">').join('');
   }
+
+  function quickList(part, filter) {
+    return exerciseChoices(part, filter).map(({ name, mapping }) =>
+      '<button type="button" class="qchip" data-name="' + esc(name) + '">' + esc(name) +
+      (mapping.mappingStatus === 'unresolved' ? '<small class="muted"> · 待确认</small>' : '') + '</button>').join('');
+  }
+
+  function muscleFilterHtml(part, filter) {
+    const muscles = MUSCLES.filter(([, , group]) => group === part);
+    if (!muscles.length) return '';
+    return '<div class="muscle-filter"><label>肌群 <select data-muscle-filter>' +
+      '<option value="">全部</option>' + muscles.map(([id, label]) =>
+        '<option value="' + id + '"' + (filter.muscle === id ? ' selected' : '') + '>' + label + '</option>').join('') +
+      '</select></label><label><input type="checkbox" data-muscle-secondary' +
+      (filter.secondary ? ' checked' : '') + (filter.muscle ? '' : ' disabled') +
+      '> 含次要参与</label></div>';
+  }
+
+  function changeMuscleFilter(el, filter) {
+    if (el.hasAttribute('data-muscle-filter')) filter.muscle = el.value;
+    else if (el.hasAttribute('data-muscle-secondary')) filter.secondary = el.checked;
+    else return false;
+    el.closest('.muscle-filter').querySelector('[data-muscle-secondary]').disabled = !filter.muscle;
+    return true;
+  }
+
+  let mappingTarget = null;
+  const mappingOptions = (values, selected) => Object.entries(values).map(([value, label]) =>
+    '<option value="' + value + '"' + (value === selected ? ' selected' : '') + '>' + label + '</option>').join('');
+
+  function openMapping(item, template = false, future = false) {
+    const mapping = future ? mappingForNew(item.name, item.part, item.unit) : mappingSnapshot(item);
+    mappingTarget = { item, template, mapping, trigger: mappingTarget?.trigger || document.activeElement };
+    $('#mappingTitle').textContent = item.name + ' · 肌群映射';
+    $('#mappingInfo').textContent = (future ? '未来默认 · ' : '本条记录 · ') +
+      MAPPING_STATUS[mapping.mappingStatus] + ' · ' + TRAINING_TYPES[mapping.trainingType] +
+      (mapping.mappingNote ? ' · ' + mapping.mappingNote : '') +
+      (mapping.functionTags.length ? ' · ' + mapping.functionTags.map((tag) => FUNCTION_TAGS[tag]).join('、') : '');
+    const rolesByMuscle = Object.fromEntries(Object.entries(mapping.muscles)
+      .flatMap(([role, ids]) => ids.map((id) => [id, role])));
+    const muscleFields = PARTS.filter((part) => part !== '有氧').map((part) => {
+      const ids = MUSCLES.filter(([, , group]) => group === part);
+      return '<details class="mapping-options"' + (ids.some(([id]) => rolesByMuscle[id]) ? ' open' : '') +
+        '><summary>' + part + '</summary><div class="mapping-fields">' +
+        ids.map(([id, label]) => '<label>' + label + '<select data-mapping-muscle="' + id + '">' +
+          '<option value="">未指定</option>' + mappingOptions(MUSCLE_ROLES, rolesByMuscle[id]) + '</select></label>').join('') +
+        '<label><span><input type="checkbox" data-mapping-unresolved="' + part + '"' +
+        (mapping.unresolvedGroups.includes(part) ? ' checked' : '') + '> 主要细分待确认</span></label></div></details>';
+    }).join('');
+    const variants = Object.entries(VARIANT_OPTIONS).map(([key, { label, values }]) =>
+      '<label>' + label + '<select data-variant="' + key + '"><option value="">未指定</option>' +
+      mappingOptions(values, mapping.variant[key]) + '</select></label>').join('');
+    $('#mappingFields').innerHTML = '<button type="button" class="mini" id="mappingSwitch" data-future="' + !future + '">' +
+      (future ? '查看本条映射' : '查看未来默认') + '</button>' +
+      '<div class="mapping-fields"><label>训练类型<select id="mappingType">' +
+      mappingOptions(TRAINING_TYPES, mapping.trainingType) + '</select></label></div>' +
+      '<div id="mappingMuscles"' + (mapping.trainingType === 'cardio' ? ' hidden' : '') + '>' + muscleFields + '</div>' +
+      '<details class="mapping-options"><summary>动作变式</summary><div class="mapping-fields">' + variants + '</div>' +
+      (['horizontal_row', 'squat'].includes(mapping.familyId)
+        ? '<button type="button" class="mini" id="suggestVariant">采用已知变式的肌群建议</button>' : '') +
+      '</details>';
+    $('#mappingModal').hidden = false;
+    $('#mappingClose').focus();
+  }
+
+  function closeMapping() {
+    $('#mappingModal').hidden = true;
+    const trigger = mappingTarget?.trigger;
+    mappingTarget = null;
+    if (trigger?.isConnected) trigger.focus();
+  }
+
+  function suggestVariantMuscles() {
+    const { mapping } = mappingTarget;
+    const value = (key) => $('[data-variant="' + key + '"]').value;
+    if (mapping.familyId === 'horizontal_row') {
+      const path = value('elbowPath');
+      if (!path) { showToast('请先选择已知的肘部轨迹'); return; }
+      for (const [role, ids] of Object.entries(rowPathMuscles(path))) for (const id of ids) {
+        $('[data-mapping-muscle="' + id + '"]').value = role;
+      }
+      if (path === 'tucked') $('[data-mapping-muscle="rear_deltoid"]').value = '';
+      $('[data-mapping-unresolved="背"]').checked = false;
+      if (value('support') && value('support') !== 'unsupported') $('[data-mapping-muscle="erector_spinae"]').value = '';
+    } else {
+      if (value('support') !== 'unsupported') { showToast('请先确认动作无支撑'); return; }
+      if (!mapping.muscles.primary.includes('vasti')) { showToast('此动作的细分归属需手动确认'); return; }
+      $('[data-mapping-muscle="erector_spinae"]').value = 'stabilizer';
+    }
+  }
+
+  $('#mappingModal').addEventListener('change', (e) => {
+    if (e.target.id === 'mappingType') $('#mappingMuscles').hidden = e.target.value === 'cardio';
+  });
+  $('#mappingModal').addEventListener('click', (e) => {
+    if (e.target.id === 'mappingModal' || e.target.id === 'mappingClose') closeMapping();
+    if (e.target.id === 'suggestVariant') suggestVariantMuscles();
+    if (e.target.id === 'mappingSwitch' && mappingTarget) {
+      openMapping(mappingTarget.item, mappingTarget.template, e.target.dataset.future === 'true');
+    }
+  });
+  $('#mappingModal').addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeMapping(); }
+  });
+  $('#mappingForm').addEventListener('submit', (e) => {
+    e.preventDefault();
+    if (!mappingTarget) return;
+    const { item, template, mapping } = mappingTarget;
+    const trainingType = $('#mappingType').value;
+    const muscles = { primary: [], secondary: [], stabilizer: [] };
+    const unresolvedGroups = [];
+    if (trainingType !== 'cardio') {
+      document.querySelectorAll('[data-mapping-muscle]').forEach((field) => {
+        if (own(muscles, field.value)) muscles[field.value].push(field.dataset.mappingMuscle);
+      });
+      document.querySelectorAll('[data-mapping-unresolved]:checked').forEach((field) => {
+        unresolvedGroups.push(field.dataset.mappingUnresolved);
+      });
+      if (trainingType === 'resistance' && !muscles.primary.length && !unresolvedGroups.length &&
+        PARTS.includes(item.part) && item.part !== '有氧') unresolvedGroups.push(item.part);
+    }
+    const variant = Object.fromEntries([...document.querySelectorAll('[data-variant]')]
+      .filter((field) => field.value).map((field) => [field.dataset.variant, field.value]));
+    const unresolved = unresolvedGroups.length || (trainingType === 'resistance' && !muscles.primary.length);
+    const snapshot = normalizeMapping({ ...mapping, trainingType, muscles, variant, unresolvedGroups,
+      mappingStatus: unresolved ? 'unresolved' : 'confirmed', mappingVersion: 1,
+      mappingNote: unresolved ? mapping.mappingNote : '' });
+    if (e.submitter?.value === 'future') state.exerciseMappings[item.name] = snapshot;
+    else {
+      for (const key of mappingKeys) delete item[key];
+      Object.assign(item, snapshot);
+      if (template) state.templates[te.kind].updatedAt = Date.now();
+    }
+    persist();
+    closeMapping();
+    renderAll();
+    if (template) renderTplEdit();
+  });
 
   /* ---- 身体反馈 ---- */
   function feedbackSelect(field, label, score, attrs = '') {
@@ -2031,12 +2508,23 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
     const title = phase === 'pre' ? '训练前反馈' : '训练后反馈';
     let muscle = '';
     if (phase === 'post') {
-      const parts = PARTS.filter((part) => part in stage.muscleFeedback ||
-        s.items.some((it) => it.part === part && completedWorkSets(it).length));
-      muscle = '<b>目标肌群主观刺激感</b>' + (parts.length
-        ? parts.map((part) => '<label>' + part + feedbackSelect('muscle', part + '主观刺激感',
-          stage.muscleFeedback[part], ' data-muscle="' + part + '"') + '</label>').join('')
-        : '<span class="muted">完成工作组后显示对应部位</span>');
+      const chosen = new Set(Object.keys(stage.muscleFeedback));
+      for (const item of s.items) {
+        if (!completedWorkSets(item).length) continue;
+        const mapping = mappingOf(item);
+        mapping.muscles.primary.forEach((id) => chosen.add(id));
+        mapping.unresolvedGroups.forEach((part) => chosen.add(part));
+        if (PARTS.includes(item.part)) chosen.add(item.part);
+      }
+      const field = (id) => '<label>' + muscleLabel(id) + feedbackSelect('muscle', muscleLabel(id) + '主观刺激感',
+        stage.muscleFeedback[id], ' data-muscle="' + id + '"') + '</label>';
+      const ids = [...MUSCLE_BY_ID.keys(), ...PARTS];
+      muscle = '<b>目标肌群主观刺激感</b>' + (chosen.size
+        ? ids.filter((id) => chosen.has(id)).map(field).join('')
+        : '<span class="muted">完成工作组后显示对应肌群</span>') +
+        '<details data-other-muscles><summary>其他肌群或一级部位（可选）</summary><template>' +
+        '<div class="feedback-fields">' + ids.filter((id) => !chosen.has(id)).map(field).join('') +
+        '</div></template></details>';
     }
     return '<details class="feedback-card" data-phase="' + phase + '"' + (open ? ' open' : '') + '>' +
       '<summary>' + title + '</summary>' +
@@ -2060,8 +2548,8 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
       return '<tr><th scope="row">' + esc(site) + '</th><td>' + scoreText(a) + '</td><td>' + scoreText(b) +
         '</td><td>' + delta(a, b) + '</td></tr>';
     }).join('');
-    const muscles = PARTS.filter((p) => p in post.muscleFeedback)
-      .map((p) => p + ' ' + scoreText(post.muscleFeedback[p])).join(' · ');
+    const muscles = muscleFeedbackKeys.filter((p) => p in post.muscleFeedback)
+      .map((p) => muscleLabel(p) + ' ' + scoreText(post.muscleFeedback[p])).join(' · ');
     return '<section class="feedback-summary"><h3>身体反馈总结</h3>' +
       '<p class="feedback-fatigue">疲劳 · 训练前 ' + scoreText(pre.fatigue) + ' · 训练后 ' +
         scoreText(post.fatigue) + ' · 变化 ' + delta(pre.fatigue, post.fatigue) + '</p>' +
@@ -2166,7 +2654,7 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
     const pain = stage.pains[Number(el.dataset.painIndex)];
     if (field === 'fatigue') stage.fatigue = score;
     if (field === 'pain' && pain) pain.score = score;
-    if (field === 'muscle' && PARTS.includes(el.dataset.muscle)) {
+    if (field === 'muscle' && muscleFeedbackKeys.includes(el.dataset.muscle)) {
       if (score === null) delete stage.muscleFeedback[el.dataset.muscle];
       else stage.muscleFeedback[el.dataset.muscle] = score;
     }
@@ -2279,10 +2767,11 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
       '<div class="partchips">' + PARTS.map((p) =>
         '<button type="button" class="pchip' + (p === addPart ? ' on' : '') + '" data-p="' + p + '">' +
         p + '</button>').join('') + '</div>' +
+      '<div id="exMuscleFilter">' + muscleFilterHtml(addPart, addFilter) + '</div>' +
       segHtml +
       '<div class="addrow">' +
         '<input id="exName" list="exList" placeholder="搜「' + addPart + '」动作，或直接输入" autocomplete="off">' +
-        '<datalist id="exList">' + datalist(addPart) + '</datalist>' +
+        '<datalist id="exList">' + datalist(addPart, addFilter) + '</datalist>' +
         '<input id="exW" type="number" step="0.5" min="0" inputmode="decimal" placeholder="kg"' +
           (addMode === '时' ? ' hidden' : '') + '>' +
         '<input id="exR" type="number" step="' + (addMode === '时' && addUnit === '分' ? '0.5' : '1') +
@@ -2292,26 +2781,99 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
         '<input id="exS" type="number" step="1" min="1" inputmode="numeric" value="3" placeholder="组">' +
         '<button type="button" class="btn" id="exAdd">添加</button>' +
       '</div>' +
-      '<div class="exquick" id="exQuick">' + quickList(addPart) + '</div>' +
+      '<div class="exquick" id="exQuick">' + quickList(addPart, addFilter) + '</div>' +
       '<p class="addhint" id="addHint">点动作直接填入，也可以手动输入。</p>' +
       '</div>' +
       '</div>' +
       '<div class="daysum">' + daySumText(s) + '</div>' +
-      (partList ? '<div class="bodybox"><h4>这次练到</h4>' + bodySvg(sessionFill(s)) +
-        '<div class="rgrid">' + partList + '</div></div>' : '') +
+      (partList ? '<div class="bodybox"><h4>这次练到 · 原一级部位</h4>' + bodySvg(sessionFill(s)) +
+        '<div class="rgrid">' + partList + '</div><div id="dayMuscleDetail" class="muscle-summary"></div></div>' : '') +
       '<div id="feedbackSummary">' + feedbackSummary(s) + '</div>' +
       (footBtns.length ? '<div class="dayfoot">' + footBtns.join('') + '</div>' : '');
   }
 
   /* ---- 渲染：本周部位 ---- */
-  function renderWeek() {
+  function weekSessions() {
     const [start, end] = weekRange();
+    return Object.entries(state.sessions).filter(([key]) => key >= start && key <= end && key <= todayKey)
+      .map(([, session]) => session);
+  }
+
+  function muscleParticipation(sessions) {
+    const roles = Object.keys(MUSCLE_ROLES);
+    const counts = () => ({ primary: 0, secondary: 0, stabilizer: 0 });
+    const groups = Object.fromEntries(PARTS.filter((p) => p !== '有氧').map((p) => [p, counts()]));
+    const muscles = Object.fromEntries(MUSCLES.map(([id]) => [id, counts()]));
+    const stabilityGroups = Object.fromEntries(Object.keys(groups).map((p) => [p, counts()]));
+    const stabilityMuscles = Object.fromEntries(MUSCLES.map(([id]) => [id, counts()]));
+    const types = { resistance: 0, stability: 0, cardio: 0 };
+    const unresolvedGroups = {};
+    let total = 0, unresolved = 0, coveredResistance = 0;
+    for (const session of sessions) for (const item of session.items) {
+      const n = completedWorkSets(item).length;
+      if (!n) continue;
+      const mapping = mappingOf(item);
+      total += n;
+      types[mapping.trainingType] += n;
+      if (mapping.trainingType !== 'cardio' && (mapping.mappingStatus === 'unresolved' ||
+        (mapping.trainingType === 'resistance' && !mapping.muscles.primary.length))) {
+        unresolved += n;
+        for (const p of mapping.unresolvedGroups) unresolvedGroups[p] = (unresolvedGroups[p] || 0) + n;
+      } else if (mapping.trainingType === 'resistance') {
+        coveredResistance += n;
+      }
+      if (mapping.trainingType === 'cardio') continue;
+      const isStability = mapping.trainingType === 'stability';
+      const muscleCounts = isStability ? stabilityMuscles : muscles;
+      const groupCounts = isStability ? stabilityGroups : groups;
+      for (const role of roles) {
+        const parents = new Set();
+        for (const id of mapping.muscles[role]) {
+          muscleCounts[id][role] += n;
+          parents.add(MUSCLE_BY_ID.get(id).group);
+        }
+        for (const p of parents) groupCounts[p][role] += n;
+      }
+    }
+    return { groups, muscles, stabilityGroups, stabilityMuscles, types, total, unresolved, unresolvedGroups,
+      coveredResistance };
+  }
+
+  function participationText(counts) {
+    return Object.entries(MUSCLE_ROLES).map(([role, label]) => label + ' ' + counts[role] + ' 组').join(' · ');
+  }
+
+  function muscleBreakdown(part, stats) {
+    const ids = MUSCLES.filter(([, , group]) => group === part);
+    if (!ids.length) return '<p>有氧完成 ' + stats.types.cardio + ' 组</p>';
+    const stable = ids.filter(([id]) => Object.values(stats.stabilityMuscles[id]).some(Boolean));
+    return '<ul class="muscle-breakdown">' + ids.map(([id, label]) =>
+      '<li data-muscle-count="' + id + '">' + label + ' · ' + participationText(stats.muscles[id]) + '</li>').join('') +
+      '</ul>' + (stable.length ? '<p>核心稳定训练 · ' + participationText(stats.stabilityGroups[part]) +
+        '</p><ul class="muscle-breakdown">' + stable.map(([id, label]) =>
+          '<li data-stability-count="' + id + '">' + label + ' · ' + participationText(stats.stabilityMuscles[id]) + '</li>').join('') +
+        '</ul>' : '') + (stats.unresolvedGroups[part] ? '<p>主要细分待确认 ' + stats.unresolvedGroups[part] + ' 组</p>' : '');
+  }
+
+  function muscleWeekHtml(stats, opened) {
+    const { total, types, unresolved, coveredResistance } = stats;
+    return '<section class="muscle-summary"><h4>科学肌群参与</h4>' +
+      '<p class="muscle-totals">实际 ' + total + ' 组 · 抗阻 ' + types.resistance + ' 组 · 核心稳定 ' +
+      types.stability + ' 组 · 有氧 ' + types.cardio + ' 组</p>' +
+      '<p class="muted">主要细分待确认 ' + unresolved + ' 组 · 抗阻主要细分覆盖 ' + coveredResistance +
+      '/' + types.resistance + ' 组。参与组数按角色独立统计，0 表示该角色没有已归类的组。</p>' +
+      PARTS.filter((p) => p !== '有氧').map((part) =>
+        '<details data-muscle-group="' + part + '"' + (opened.has(part) ? ' open' : '') + '><summary>' + part +
+        ' · ' + participationText(stats.groups[part]) + '</summary>' + muscleBreakdown(part, stats) + '</details>').join('') +
+      '</section>';
+  }
+
+  function renderWeek() {
+    const sessions = weekSessions();
     const sets = {};
     const vols = {};
     let totalSets = 0, totalVol = 0, days = 0;
-    for (const k of Object.keys(state.sessions)) {
-      if (k < start || k > end || k > todayKey) continue;
-      const s = state.sessions[k];
+    for (const s of sessions) {
       let daySets = 0;
       s.items.forEach((it) => {
         const done = completedWorkSets(it);
@@ -2339,7 +2901,10 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
     const head = totalSets
       ? '<p class="weektotal">本周 ' + days + ' 练 · 已完成 ' + totalSets + ' 组 · 实际容量 ' + fmtVol(totalVol) + '</p>'
       : '<p class="weekhint">本周还没有已完成的工作组</p>';
-    $('#tWeek').innerHTML = head + rows;
+    const opened = new Set([...$('#tWeek').querySelectorAll('[data-muscle-group][open]')]
+      .map((el) => el.dataset.muscleGroup));
+    $('#tWeek').innerHTML = head + '<h4>原一级部位统计</h4>' + rows +
+      muscleWeekHtml(muscleParticipation(sessions), opened);
   }
 
   /* ---- 人体图 ---- */
@@ -2448,7 +3013,7 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
       lastTxt = '上次训练 ' + lastRow[0].slice(5).replace('-', '/') + ' · ' +
         (dd === 0 ? '今天' : dd + ' 天前');
     }
-    lastTxt += ' · 点部位筛选';
+    lastTxt += ' · 点部位查看本周肌群参与并筛选动作';
     const list = PARTS.map((p) => {
       const r = info[p];
       const t = r.days === null ? '未记录' : r.days === 0 ? '今天' : r.days === 1 ? '昨天' : r.days + ' 天前';
@@ -2466,7 +3031,14 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
         '<span><i style="background:#f08c2e"></i>偏疲劳</span>' +
         '<span><i style="background:#e5484d"></i>需要休息</span>' +
       '</div>' +
-      '<div class="rgrid">' + list + '</div>';
+      '<div class="rgrid">' + list + '</div><div class="muscle-summary" id="bodyMuscleDetail"></div>';
+  }
+
+  function showMuscleDetail(el, part, sessions) {
+    if (!el || !PARTS.includes(part)) return;
+    const stats = muscleParticipation(sessions);
+    el.innerHTML = '<h4>' + part + ' · ' + (el.id === 'bodyMuscleDetail' ? '本周' : '当日') +
+      (part === '有氧' ? '有氧' : '肌群参与') + '</h4>' + muscleBreakdown(part, stats);
   }
 
   /* ---- 动作趋势 ---- */
@@ -2543,8 +3115,9 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
         also: (it.also || []).slice(0, 2),
         assist: !!it.assist,
         unit: it.unit || '次',
-        note: '',
+        note: mappingOf(it).variant?.countingMode === 'composite' ? it.note : '',
         sets: (generated.length ? generated : warm.map(newPlanSet)).concat(ws),
+        ...mappingSnapshot(it),
       };
     });
     expanded = -1;
@@ -2555,7 +3128,7 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
   function addExercise() {
     const nameEl = $('#exName');
     if (!nameEl) return;
-    const name = nameEl.value.trim().slice(0, 20);
+    const name = nameEl.value.trim();
     if (!name) { nameEl.focus(); return; }
     const timed = addMode === '时';
     const unit = timed ? addUnit : '次';
@@ -2572,9 +3145,10 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
     const s = ensure();
     const sets = [];
     for (let i = 0; i < n; i++) sets.push([w, r, null, false, false]);
-    s.items.push({ name: name, part: part, also: also, assist: isAssistName(name), unit: unit, note: '', sets: sets });
+    s.items.push({ name: name, part: part, also: also, assist: isAssistName(name), unit: unit, note: '', sets: sets,
+      ...mappingForNew(name, part, unit) });
     state.exercises[name] = part;
-    addPart = part;
+    if (!addFilter.muscle) addPart = part;
     expanded = s.items.length - 1;
     persist();
     renderAll();
@@ -2588,7 +3162,7 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
     const rEl = $('#exR');
     const hint = $('#addHint');
     if (!nameEl) return;
-    const name = nameEl.value.trim().slice(0, 20);
+    const name = nameEl.value.trim();
     const it = { name, unit: addMode === '时' ? addUnit : '次', assist: isAssistName(name) };
     const last = name ? prevItem(it) : null;
     const best = last?.best;
@@ -2607,12 +3181,9 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
 
   function selectPart(part) {
     if (PARTS.indexOf(part) === -1) return;
+    if (addPart !== part) addFilter.muscle = '';
     addPart = part;
     refreshAdd();
-    const panel = $('#tDay');
-    if (panel && window.innerWidth < 840 && panel.scrollIntoView) {
-      panel.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    }
   }
 
   function refreshAdd() {
@@ -2621,13 +3192,19 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
       if (chips[i].dataset.p === addPart) chips[i].classList.add('on');
       else chips[i].classList.remove('on');
     }
-    const list = $('#exList');
-    if (list) list.innerHTML = datalist(addPart);
-    const quick = $('#exQuick');
-    if (quick) quick.innerHTML = quickList(addPart);
+    const filter = $('#exMuscleFilter');
+    if (filter) filter.innerHTML = muscleFilterHtml(addPart, addFilter);
+    refreshExerciseChoices();
     const name = $('#exName');
     if (name) name.placeholder = '搜「' + addPart + '」动作，或直接输入';
     updateAddHints();
+  }
+
+  function refreshExerciseChoices() {
+    const list = $('#exList');
+    if (list) list.innerHTML = datalist(addPart, addFilter);
+    const quick = $('#exQuick');
+    if (quick) quick.innerHTML = quickList(addPart, addFilter);
   }
 
   function syncAddMode() {
@@ -2865,8 +3442,9 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
         also: (Array.isArray(it.also) ? it.also : seedAlso(it.name)).filter((p) => p !== it.part).slice(0, 2),
         assist: typeof it.assist === 'boolean' ? it.assist : isAssistName(it.name),
         unit: it.unit || '次',
-        note: '',
+        note: mappingOf(it).variant?.countingMode === 'composite' ? it.note : '',
         sets: warm.concat(plan),
+        ...mappingSnapshot(it),
       };
     });
     persist();
@@ -2890,10 +3468,11 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
           also: (it.also || []).slice(),
           assist: it.assist,
           unit: it.unit || '次',
-          note: '',
+          note: mappingOf(it).variant?.countingMode === 'composite' ? it.note : '',
           warm: canGenerateWarm ? warm.length : 0,
           sets: (canGenerateWarm ? [] : warm.map(newPlanSet))
             .concat(ws.map((x) => [x[0], x[1], x[2] ?? null])),
+          ...mappingSnapshot(it),
         };
       }),
       updatedAt: Date.now(),
@@ -2904,7 +3483,7 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
   }
 
   /* ---- 模板里的动作编辑 ---- */
-  let te = { kind: null, part: '胸', open: -1 };
+  let te = { kind: null, part: '胸', open: -1, filter: { muscle: '', secondary: false } };
 
   function tplEditItems() {
     if (!te.kind || !state.templates[te.kind]) return null;
@@ -2966,6 +3545,8 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
             '<div class="sets">' + setsHtml + '</div>' +
             '<div class="detailrow">' +
               '<button type="button" class="mini" data-taddset="1" data-ti="' + i + '">+ 加一组</button>' +
+              '<button type="button" class="mini" data-tmapping="1" data-ti="' + i + '">肌群 · ' +
+                MAPPING_STATUS[mappingOf(it).mappingStatus] + '</button>' +
               '<button type="button" class="mini danger" data-tdelitem="1" data-ti="' + i + '">删除动作</button>' +
             '</div></div>' : '') +
         '</div>';
@@ -2974,7 +3555,8 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
     $('#teParts').innerHTML = PARTS.map((p) =>
       '<button type="button" class="pchip' + (p === te.part ? ' on' : '') + '" data-tep="' + esc(p) + '">' +
       esc(p) + '</button>').join('');
-    $('#teExList').innerHTML = datalist(te.part);
+    $('#teMuscleFilter').innerHTML = muscleFilterHtml(te.part, te.filter);
+    $('#teExList').innerHTML = datalist(te.part, te.filter);
     $('#teName').placeholder = '搜「' + te.part + '」动作，或直接输入';
   }
 
@@ -2982,6 +3564,7 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
     if (e.target.id === 'tplEditModal') { closeTplEdit(); return; }
     const pchip = e.target.closest('[data-tep]');
     if (pchip) {
+      if (te.part !== pchip.dataset.tep) te.filter.muscle = '';
       te.part = pchip.dataset.tep;
       renderTplEdit();
       return;
@@ -2989,6 +3572,11 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
     const btn = e.target.closest('button');
     if (!btn) return;
     const i = Number(btn.dataset.ti);
+    if (btn.dataset.tmapping) {
+      const it = tplEditItems()?.[i];
+      if (it) openMapping(it, true);
+      return;
+    }
     if (btn.dataset.ttoggle) {
       te.open = te.open === i ? -1 : i;
       renderTplEdit();
@@ -3048,6 +3636,10 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
 
   $('#tplEditModal').addEventListener('change', (e) => {
     const el = e.target;
+    if (changeMuscleFilter(el, te.filter)) {
+      $('#teExList').innerHTML = datalist(te.part, te.filter);
+      return;
+    }
     if (!el.dataset.tf) return;
     const set = tplEditItems()?.[Number(el.dataset.ti)]?.sets[Number(el.dataset.ts)];
     if (set) el.value = set[el.dataset.tf === 'w' ? 0 : 1];
@@ -3055,7 +3647,7 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
 
   function tplAddItem() {
     const nameEl = $('#teName');
-    const name = nameEl.value.trim().slice(0, 20);
+    const name = nameEl.value.trim();
     if (!name) { nameEl.focus(); return; }
     const w = setValue($('#teW').value || 0, 0);
     const r = setValue($('#teR').value || 8, 1);
@@ -3069,10 +3661,11 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
     const items = state.templates[te.kind].items;
     const sets = [];
     for (let k = 0; k < n; k++) sets.push([w, Math.floor(r), null]);
+    const unit = inferUnit(name, part);
     items.push({ name: name, part: part, also: seedAlso(name).filter((p) => p !== part).slice(0, 2),
-      assist: isAssistName(name), unit: inferUnit(name, part), note: '', sets: sets });
+      assist: isAssistName(name), unit, note: '', sets: sets, ...mappingForNew(name, part, unit) });
     state.exercises[name] = part;
-    te.part = part;
+    if (!te.filter.muscle) te.part = part;
     te.open = items.length - 1;
     saveTplEdit(items);
     nameEl.value = '';
@@ -3340,12 +3933,19 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
 
   $('#tBody').addEventListener('click', (e) => {
     const mp = e.target.closest('[data-part]');
-    if (mp) selectPart(mp.dataset.part);
+    if (mp) {
+      showMuscleDetail($('#bodyMuscleDetail'), mp.dataset.part, weekSessions());
+      selectPart(mp.dataset.part);
+    }
   });
 
   $('#tDay').addEventListener('click', (e) => {
     const mp = e.target.closest('[data-part]');
-    if (mp) { selectPart(mp.dataset.part); return; }
+    if (mp) {
+      showMuscleDetail($('#dayMuscleDetail'), mp.dataset.part, [cur()]);
+      selectPart(mp.dataset.part);
+      return;
+    }
 
     const btn = e.target.closest('button');
     if (!btn) return;
@@ -3565,6 +4165,11 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
           });
         return;
       }
+      if (act === 'mapping') {
+        const item = cur().items[i];
+        if (item) openMapping(item);
+        return;
+      }
       if (act === 'chart') { openChart(Number(btn.dataset.i)); return; }
     }
 
@@ -3575,6 +4180,7 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
     }
 
     if (btn.classList.contains('pchip')) {
+      if (addPart !== btn.dataset.p) addFilter.muscle = '';
       addPart = btn.dataset.p;
       addMode = addPart === '有氧' ? '时' : '力';
       addUnit = addMode === '时' ? '分' : '秒';
@@ -3587,7 +4193,7 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
       const nameEl = $('#exName');
       if (nameEl) {
         nameEl.value = btn.dataset.name;
-        const guess = inferUnit(nameEl.value, SEED_MAP.get(nameEl.value) || addPart);
+        const guess = inferUnit(nameEl.value, partOf(nameEl.value) || addPart);
         if (guess !== '次') { addMode = '时'; addUnit = guess; syncAddMode(); }
         else updateAddHints();
         const target = addMode === '时' ? $('#exR') : $('#exW');
@@ -3661,7 +4267,7 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
     const i = Number(t.dataset.i);
     const it = s.items[i];
     if (!it) return;
-    if (f === 'note') { it.note = t.value.slice(0, 80); persistSoon(); return; }
+    if (f === 'note') { it.note = t.value; persistSoon(); return; }
     const si = Number(t.dataset.s);
     const set = it.sets[si];
     if (!set) return;
@@ -3712,6 +4318,7 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
 
   $('#tDay').addEventListener('change', (e) => {
     const t = e.target;
+    if (changeMuscleFilter(t, addFilter)) { refreshExerciseChoices(); return; }
     if (t.dataset?.feedback && t.dataset.feedback !== 'note') { feedbackChange(t); return; }
     if (t.id === 'exUnit') {
       addUnit = t.value;
@@ -3731,6 +4338,12 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
     if (valid === null) return;
     showPRToast(it, set);
   });
+
+  $('#tDay').addEventListener('toggle', (e) => {
+    if (!e.target.matches('[data-other-muscles][open]')) return;
+    const template = e.target.querySelector('template');
+    if (template) template.replaceWith(template.content);
+  }, true);
 
   $('#tDay').addEventListener('keydown', (e) => {
     if (e.target.dataset?.feedback === 'site' && (e.key === 'Enter' || e.key === 'Escape')) {
@@ -3888,7 +4501,7 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
       }
       const items = [];
       for (const e of s.exercises) {
-        const name = typeof e?.exercise === 'string' ? e.exercise.trim().slice(0, 20) : '';
+        const name = typeof e?.exercise === 'string' ? e.exercise.trim() : '';
         if (!name || !Array.isArray(e.sets) || !e.sets.length) { skipExercise(e); continue; }
         const wl = e.working_load || {};
         const unit = wl.unit || 'kg';
@@ -3918,7 +4531,7 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
         });
         if (!sets.length) continue;
         const part = guessPart(name, type);
-        items.push({ name, part, assist, note: notes.join('；').slice(0, 80), sets });
+        items.push({ name, part, assist, note: notes.join('；'), sets });
         exercises[name] = part;
       }
       if (!items.length) { issues.records += 1; continue; }
@@ -4037,6 +4650,7 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
     }
     out.exercises = { ...incoming.exercises, ...local.exercises };
     out.overrides = { ...incoming.overrides, ...local.overrides };
+    out.exerciseMappings = { ...incoming.exerciseMappings, ...local.exerciseMappings };
     out.templates = Object.create(null);
     const lt = local.templates;
     const it = incoming.templates;

@@ -38,7 +38,7 @@ module.exports.run = async (t) => {
   click($('#tplOpen'));
   click($('[data-tpl-save="push"]'));
   const save = stored();
-  t.eq(save.schemaVersion, 4, '写入当前存档版本');
+  t.eq(save.schemaVersion, 5, '写入当前存档版本');
   const legacy = save.sessions[oldKey].items[0];
   t.eq(legacy.note, before.note, '保留历史备注');
   t.eq(JSON.stringify(legacy.sets), '[[55,10,null,false,false],[60,8,0,false,false]]',
