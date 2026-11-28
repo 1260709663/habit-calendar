@@ -20,6 +20,9 @@ module.exports.run = async (t) => {
   const report = () => $('#tDay .repcard').textContent;
   const week = () => $('#tWeek .weektotal')?.textContent;
   const recovery = (p) => $('#tBody .rrow[data-part="' + p + '"] b').textContent;
+  const legLoad = () => Number($('#tBody .rrow[data-part="腿"]').dataset.fLoad);
+  const expectedLoad = (currentSets) => currentSets * 2 ** (-(Date.now() - (now - 3 * 3600000)) / (36 * 3600000)) +
+    2 ** (-(Date.now() - new Date(t.dk(-7) + 'T12:00:00').getTime()) / (36 * 3600000));
   const field = (n, f) => $$('#tDay .setrow')[n].querySelector('[data-f="' + f + '"]');
 
   t.contains(summary(), '已完成 2/3 组 · 实际容量 1.2 吨', '60×10 完成两组，实际容量应为 1200 kg');
@@ -30,8 +33,8 @@ module.exports.run = async (t) => {
   t.contains(report(), '1 组 RIR≤1', '缺失 RIR 不应当作 0');
   t.notContains(report(), 'RIR≥4', '未完成组的 RIR 不参与评估');
   t.contains(week(), '本周 1 练 · 已完成 2 组 · 实际容量 1.2 吨', '周统计只计两组工作组');
-  t.eq(recovery('腿'), '86% · 今天', '恢复度按现有公式计入当前两组和历史一组');
-  t.eq(recovery('背'), '未记录', '计划组不应影响部位恢复度和上次训练日期');
+  t.ok(Math.abs(legLoad() - expectedLoad(2)) < 0.002, 'F1 计入当前两组和历史一组');
+  t.eq(recovery('背'), '未记录', '计划组不产生部位残余负荷');
 
   ensureOpen();
   setVal(field(2, 'w'), 10000);
@@ -67,7 +70,7 @@ module.exports.run = async (t) => {
   t.contains(summary(), '实际容量 600 kg', '取消后仅剩 600 kg');
   t.contains(week(), '已完成 1 组 · 实际容量 600 kg', '取消勾选应立即刷新周统计');
   t.contains($('#tDay .bodybox .rgrid').textContent, '腿1 组', '人体部位统计应同步减少');
-  t.eq(recovery('腿'), '93% · 今天', '取消勾选应立即降低恢复模型负荷');
+  t.ok(Math.abs(legLoad() - expectedLoad(1)) < 0.002, '取消勾选应立即降低部位残余负荷');
   click(checks(0)[2]);
   t.eq($('#tDay .bodybox'), null, '只剩热身完成时不应显示实际训练部位');
   t.eq($('#tPill').textContent, '本周 0 练', '没有已完成工作组的日期不计入周训练次数');

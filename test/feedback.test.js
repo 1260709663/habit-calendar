@@ -63,7 +63,7 @@ module.exports.run = async (t) => {
   t.contains($('.feedback-fatigue').textContent, '训练前 2/10 · 训练后 0/10 · 变化 -2', '疲劳变化为后减前');
 
   action('post', 'none');
-  t.contains(row('右肩部').textContent, '3/100/10-3', '阶段明确无痛可为对比中的部位提供 0');
+  t.contains(row('右肩部').textContent, '3/10未填写数据不足', '阶段明确无痛不替未记录的部位填入 0');
   action('post', 'suggest');
   t.eq(pain('post', 0).value, '', '沿用部位名时不复制训练前分数');
   t.contains(row('右肩部').textContent, '3/10未填写数据不足', '只填一侧某部位时不会推断其他部位为 0');

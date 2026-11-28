@@ -149,6 +149,12 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
 .muscle-filter,.mapping-fields{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin:8px 0}
 .muscle-filter select,.mapping-fields select{color:inherit;background:var(--card);border:1px solid var(--line);border-radius:6px;padding:5px}
 .mapping-fields label{display:grid;gap:3px;font-size:13px}
+.fatigue-summary{font-size:13px;margin:8px 0}
+.fatigue-summary p,.fatigue-detail p{margin:5px 0}
+.fatigue-summary summary,.fatigue-detail summary{cursor:pointer;padding:4px 0}
+.fatigue-detail{font-size:13px;margin:8px 0;overflow-wrap:anywhere}
+.fatigue-summary select{color:inherit;background:var(--card);border:1px solid var(--line);border-radius:6px;padding:5px}
+.fatigue-summary .rrow{background:transparent;border:0;width:100%;text-align:left;font:inherit}
 .weektotal{margin:0 0 8px;font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
 .weekhint{color:var(--muted);font-size:12px;margin:8px 0 0}
 .dayp{padding:16px;min-width:0}
@@ -461,7 +467,7 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
           <div id="tWeek"></div>
         </section>
         <section class="card-panel week">
-          <h3>部位恢复度</h3>
+          <h3>训练负荷与恢复观察</h3>
           <div id="tBody"></div>
         </section>
       </div>
@@ -1301,6 +1307,11 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
   const seedAlso = (name) => own(SEED_ALSO, name) ? SEED_ALSO[name] : [];
   const numberValue = (v) => typeof v === 'number' || (typeof v === 'string' && v.trim()) ? Number(v) : NaN;
   const timestamp = (v) => Number.isSafeInteger(v) && v >= 0 ? v : 0;
+  const invalidSessionTimes = new WeakSet();
+  const validTrainingTime = (value) => Number.isSafeInteger(value) && value > 0 && value <= 8640000000000000;
+  const invalidTrainingTime = (s) => ['startAt', 'endAt', 'pausedAt'].some((key) =>
+    s[key] != null && s[key] !== 0 && !validTrainingTime(s[key])) ||
+    (s.pausedMs != null && (!Number.isSafeInteger(s.pausedMs) || s.pausedMs < 0));
   // 足够容纳旧从量记录，同时保证容量与 e1RM 的运算保持有限。
   const MAX_SET_VALUE = 100000;
   const MAX_NEW_SETS = 1000;
@@ -1731,6 +1742,7 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
           items: items,
           updatedAt,
         };
+        if (invalidTrainingTime(v)) invalidSessionTimes.add(sessions[k]);
       }
     }
     if (!plan.length) DEFAULT_PLAN.forEach((p) => plan.push(Object.assign({}, p)));
@@ -2553,15 +2565,9 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
     if (!hasFeedback(s.feedback) && !s.feel) return '';
     const scoreText = (v) => v === null ? '未填写' : v + '/10';
     const delta = (a, b) => a === null || b === null ? '数据不足' : (b > a ? '+' : '') + (b - a);
-    const bySite = (stage, site) => stage.painRecorded && !stage.pains.length ? 0
-      : (stage.pains.find((p) => p.site === site)?.score ?? null);
-    const sites = [...new Set([...pre.pains, ...post.pains].map((p) => p.site))];
-    const painRows = sites.map((site) => {
-      const a = bySite(pre, site);
-      const b = bySite(post, site);
-      return '<tr><th scope="row">' + esc(site) + '</th><td>' + scoreText(a) + '</td><td>' + scoreText(b) +
-        '</td><td>' + delta(a, b) + '</td></tr>';
-    }).join('');
+    const painRows = painComparisons(pre, post).map(({ site, pre: a, post: b }) =>
+      '<tr><th scope="row">' + esc(site) + '</th><td>' + scoreText(a) + '</td><td>' + scoreText(b) +
+        '</td><td>' + delta(a, b) + '</td></tr>').join('');
     const muscles = muscleFeedbackKeys.filter((p) => p in post.muscleFeedback)
       .map((p) => muscleLabel(p) + ' ' + scoreText(post.muscleFeedback[p])).join(' · ');
     return '<section class="feedback-summary"><h3>身体反馈总结</h3>' +
@@ -2580,6 +2586,7 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
   function refreshFeedback(s, before) {
     $('#feedbackSummary').innerHTML = feedbackSummary(s);
     if (before !== hasFeedback(s.feedback)) renderCal();
+    renderRecovery();
   }
 
   function refreshPainSuggestions(feedback) {
@@ -3202,47 +3209,260 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
     el.lastElementChild.innerHTML = doseTrendHtml(trainingDoseTrend(state.sessions, id), id);
   }, true);
 
-  /* ---- 人体图 ---- */
-  function lastTrainedPart(part) {
-    let best = null;
-    for (const k of Object.keys(state.sessions)) {
-      if (k > todayKey) continue;
-      if (state.sessions[k].items.some((it) => (it.part === part || (it.also || []).includes(part))
-        && completedWorkSets(it).length)
-        && (!best || k > best)) best = k;
+  /* ---- F1 残余负荷 ---- */
+  const F_HOUR = 3600000;
+  const F_ROLES = Object.keys(MUSCLE_ROLES);
+  const F_PARTS = PARTS.filter((p) => p !== '有氧');
+  const F_WINDOWS = [24, 72, 168];
+  const FATIGUE_MODEL = Object.freeze({
+    fatigueModelVersion: 1, localHalfLifeHours: 36, globalHalfLifeHours: 36,
+    roles: Object.freeze({ primary: 1, secondary: 0.5, stabilizer: 0.25 }),
+    effort: Object.freeze({ rir0: 1.25, rir1to3: 1, rir4to5: 0.75, rir6to10: 0.5, unknown: 1, nonstandard: 1 }),
+  });
+  const F_SCENARIOS = Object.freeze({
+    missingLow: '缺失 RIR · 较低参考', missingHigh: '缺失 RIR · 较高参考',
+    half24: '24 小时半衰期', half48: '48 小时半衰期',
+    roleConservative: '角色权重 · 保守', roleHigh: '角色权重 · 高间接',
+    rirConservative: 'RIR 权重 · 保守差异', rirHigh: 'RIR 权重 · 高差异',
+  });
+  const F_ROLE_ALTERNATIVES = Object.freeze({
+    roleConservative: Object.freeze({ primary: 1, secondary: 0.25, stabilizer: 0.10 }),
+    roleHigh: Object.freeze({ primary: 1, secondary: 0.75, stabilizer: 0.50 }),
+  });
+  const F_RIR_ALTERNATIVES = Object.freeze({
+    rirConservative: Object.freeze({ rir0: 1.10, rir1to3: 1, rir4to5: 0.90, rir6to10: 0.75, unknown: 1, nonstandard: 1 }),
+    rirHigh: Object.freeze({ rir0: 1.50, rir1to3: 1, rir4to5: 0.60, rir6to10: 0.30, unknown: 1, nonstandard: 1 }),
+  });
+  const F_TIME_LABELS = { exact: '记录的结束时间', estimated: '估算结束时间', dateOnly: '日期级参考', active: '进行中临时输入' };
+  const fCounts = () => ({ known: 0, total: 0 });
+  const fEmpty = () => Object.fromEntries(Object.keys(F_SCENARIOS).map((id) => [id, 0]));
+
+  function fatigueTime(date, session, asOf, today, activeDate) {
+    if (!validDayKey(date)) return { excluded: 'invalid' };
+    if (date > today) return { excluded: 'future' };
+    const { startAt, endAt, pausedAt, pausedMs } = session;
+    const start = validTrainingTime(startAt);
+    const end = validTrainingTime(endAt);
+    const pause = validTrainingTime(pausedAt);
+    if ((end && endAt > asOf) || (start && startAt > asOf) || (pause && pausedAt > asOf)) return { excluded: 'future' };
+    const invalid = invalidSessionTimes.has(session) || invalidTrainingTime(session) ||
+      (start && end && (endAt < startAt || pausedMs > endAt - startAt)) ||
+      (pause && (!start || pausedAt < startAt || (end && pausedAt > endAt)));
+    if (!invalid && end) return { date, time: endAt, precision: session.est ? 'estimated' : 'exact', invalid: false };
+    const active = start && toKey(new Date(startAt)) === date &&
+      (date === today || date === activeDate || (pause && toKey(new Date(pausedAt)) === today));
+    if (!invalid && active) {
+      return { date, time: asOf, precision: 'active', paused: pause, invalid: false };
     }
-    return best;
+    const [year, month, day] = date.split('-').map(Number);
+    const noon = new Date(year, month - 1, day, 12).getTime();
+    return { date, time: Math.min(noon, asOf), precision: 'dateOnly', invalid };
   }
 
-  function recoveryOf(part) {
-    let load = 0;
-    for (const k of Object.keys(state.sessions)) {
-      if (k > todayKey) continue;
-      const age = dayNum(todayKey) - dayNum(k);
-      if (age > 10) continue;
-      let mSets = 0, mVol = 0, sSets = 0, sVol = 0;
-      state.sessions[k].items.forEach((it) => {
-        const isMain = it.part === part;
-        const isSec = (it.also || []).indexOf(part) !== -1;
-        if (!isMain && !isSec) return;
-        const ws = completedWorkSets(it);
-        const vol = ws.reduce((a, x) => a + setVol(it, x), 0);
-        if (isMain) { mSets += ws.length; mVol += vol; }
-        if (isSec) { sSets += ws.length; sVol += vol; }
-      });
-      if (!mSets && !sSets) continue;
-      load += (mSets + mVol / 4000) * Math.pow(0.5, age / 2.5);
-      load += 0.35 * (sSets + sVol / 4000) * Math.pow(0.5, age / 1.875);
-    }
-    return Math.max(0, Math.min(100, Math.round(100 - (load / 18) * 100)));
+  function feedbackScoreDelta(pre, post) {
+    return pre === null || post === null ? null : post - pre;
   }
 
-  function recoveryColor(pct) {
-    if (pct >= 80) return '#22b573';
-    if (pct >= 60) return '#7fb84a';
-    if (pct >= 40) return '#e0b13a';
-    if (pct >= 20) return '#f08c2e';
-    return '#e5484d';
+  function painComparisons(pre, post) {
+    const before = new Map(pre.pains.map((p) => [p.site, p.score]));
+    const after = new Map(post.pains.map((p) => [p.site, p.score]));
+    return [...new Set([...before.keys(), ...after.keys()])].map((site) => ({
+      site, pre: before.get(site) ?? null, post: after.get(site) ?? null,
+      preRecorded: before.has(site), postRecorded: after.has(site),
+      delta: feedbackScoreDelta(before.get(site) ?? null, after.get(site) ?? null),
+    }));
+  }
+
+  function fatigueObservations(archive, asOf, referenceDate) {
+    const today = toKey(new Date(asOf));
+    const feedback = new Map();
+    for (const [date, session] of Object.entries(archive)) {
+      if (date > today || !validDayKey(date) || !session.feedback) continue;
+      const entry = normalizeFeedback(session.feedback);
+      if (validTrainingTime(session.endAt) && session.endAt > asOf) entry.post = normalizeFeedback().post;
+      feedback.set(date, entry);
+    }
+    const latest = { pre: null, post: null, pain: null, pair: null, muscles: Object.create(null) };
+    for (const date of [...feedback.keys()].sort().reverse()) {
+      const { pre, post } = feedback.get(date);
+      for (const [phase, scores] of [['pre', pre], ['post', post]]) {
+        if (!latest[phase] && scores.fatigue !== null) latest[phase] = { date, phase, score: scores.fatigue };
+      }
+      if (!latest.pair && (pre.fatigue !== null || post.fatigue !== null)) {
+        latest.pair = { date, pre: pre.fatigue, post: post.fatigue, delta: feedbackScoreDelta(pre.fatigue, post.fatigue) };
+      }
+      if (!latest.pain && (pre.painRecorded || post.painRecorded)) {
+        latest.pain = { date, pre, post, comparisons: painComparisons(pre, post) };
+      }
+      for (const [id, score] of Object.entries(post.muscleFeedback)) {
+        if (!latest.muscles[id]) latest.muscles[id] = { date, phase: 'post', score };
+      }
+    }
+    const reference = referenceDate && validDayKey(referenceDate) && referenceDate <= today ? referenceDate : today;
+    const earliest = fromDayNum(dayNum(reference) - 28);
+    const scores = [...feedback.entries()].filter(([date]) => date >= earliest && date < reference)
+      .map(([, entry]) => entry.pre.fatigue).filter((score) => score !== null);
+    const medianOf = (values) => {
+      values.sort((a, b) => a - b);
+      return (values[Math.floor((values.length - 1) / 2)] + values[Math.floor(values.length / 2)]) / 2;
+    };
+    const median = scores.length >= 7 ? medianOf(scores) : null;
+    const mad = median !== null ? medianOf(scores.map((score) => Math.abs(score - median))) : null;
+    const score = feedback.get(reference)?.pre.fatigue ?? null;
+    return { latest, today, baseline: { reference, earliest, count: scores.length, median, mad, score,
+      delta: feedbackScoreDelta(median, score) } };
+  }
+
+  function calculateFatigueState(archive, asOf, { referenceDate, activeDate } = {}) {
+    const today = toKey(new Date(asOf));
+    const muscles = Object.fromEntries(MUSCLES.map(([id]) => [id, {
+      load: 0, roles: roleCounts(), scenarios: fEmpty(), rir: fCounts(), last: null,
+    }]));
+    const pendingByPart = Object.fromEntries(F_PARTS.map((p) => [p, { load: 0, actions: new Map() }]));
+    const pending = { load: 0, actions: new Map(), byPart: pendingByPart };
+    const precision = { exact: 0, estimated: 0, dateOnly: 0, active: 0 };
+    const quality = { precision, future: 0, invalid: 0, special: 0, conflicts: 0, specialActions: new Map(),
+      mapping: { raw: fCounts(), weighted: fCounts() }, rir: { raw: fCounts(), weighted: fCounts() },
+      firstDate: null, lastDate: null };
+    const types = { resistance: 0, stability: 0, cardio: 0 };
+    const overall = { load: 0, scenarios: fEmpty() };
+    const recent = F_WINDOWS.map((hours) => ({ hours, entries: [], inferredDates: 0, provisional: 0,
+      last: { stability: null, cardio: null } }));
+
+    function recordCoverage(to, n, known, decay) {
+      to.raw.total += n;
+      to.raw.known += known;
+      to.weighted.total += n * decay;
+      to.weighted.known += known * decay;
+    }
+    function recordPending(to, item, n, load) {
+      const entry = to.actions.get(item.name) || { name: item.name, groups: new Set(), sets: 0, load: 0 };
+      to.load += load;
+      entry.sets += n;
+      entry.load += load;
+      to.actions.set(item.name, entry);
+      return entry;
+    }
+
+    for (const [date, session] of Object.entries(archive)) {
+      const entries = session.items.map((item) => ({ item, sets: completedWorkSets(item) })).filter((it) => it.sets.length);
+      if (!entries.length) continue;
+      const time = fatigueTime(date, session, asOf, today, activeDate);
+      if (time.invalid || time.excluded === 'invalid') quality.invalid++;
+      if (time.excluded) {
+        if (time.excluded === 'future') quality.future++;
+        continue;
+      }
+      precision[time.precision]++;
+      if (!quality.firstDate || date < quality.firstDate) quality.firstDate = date;
+      if (!quality.lastDate || date > quality.lastDate) quality.lastDate = date;
+      const age = (asOf - time.time) / F_HOUR;
+      const localDecay = 2 ** (-age / FATIGUE_MODEL.localHalfLifeHours);
+      const globalDecay = 2 ** (-age / FATIGUE_MODEL.globalHalfLifeHours);
+      const half24 = 2 ** (-age / 24);
+      const half48 = 2 ** (-age / 48);
+      const channelItems = [];
+      const channelTypes = new Set();
+      for (const { item, sets } of entries) {
+        const mapping = mappingOf(item);
+        const type = mapping.trainingType;
+        const n = sets.length;
+        types[type] += n;
+        if (type !== 'resistance') {
+          channelItems.push(item);
+          channelTypes.add(type);
+          continue;
+        }
+        const mode = doseActionMode(item, mapping);
+        const standard = !mode.conflict && mode.unit === '次' && mode.countMode === 'standard';
+        const bins = { ...emptyRir(), nonstandard: 0 };
+        if (standard) for (const x of sets) bins[rirBin(x[2])]++;
+        else {
+          bins.nonstandard = n;
+          quality.special += n;
+          if (mode.conflict) quality.conflicts += n;
+          const key = JSON.stringify([item.name, mode.unit, mode.countMode, mode.conflict]);
+          const entry = quality.specialActions.get(key) || {
+            name: item.name, unit: mode.unit, counting: mode.countMode, conflict: mode.conflict, sets: 0,
+          };
+          entry.sets += n;
+          quality.specialActions.set(key, entry);
+        }
+        const effort = (weights) => Object.entries(bins).reduce((sum, [bin, count]) => sum + weights[bin] * count, 0);
+        const base = effort(FATIGUE_MODEL.effort);
+        const low = base - 0.5 * bins.unknown;
+        const high = base + 0.25 * bins.unknown;
+        const qLow = effort(F_RIR_ALTERNATIVES.rirConservative);
+        const qHigh = effort(F_RIR_ALTERNATIVES.rirHigh);
+        const knownRir = standard ? n - bins.unknown : 0;
+        const complete = mapping.mappingStatus !== 'unresolved' && !mapping.unresolvedGroups?.length &&
+          mapping.muscles.primary.some((id) => MUSCLE_BY_ID.has(id));
+        recordCoverage(quality.mapping, n, complete ? n : 0, globalDecay);
+        if (standard) recordCoverage(quality.rir, n, knownRir, globalDecay);
+
+        overall.load += base * globalDecay;
+        overall.scenarios.missingLow += low * globalDecay;
+        overall.scenarios.missingHigh += high * globalDecay;
+        overall.scenarios.half24 += base * half24;
+        overall.scenarios.half48 += base * half48;
+        overall.scenarios.roleConservative += base * globalDecay;
+        overall.scenarios.roleHigh += base * globalDecay;
+        overall.scenarios.rirConservative += qLow * globalDecay;
+        overall.scenarios.rirHigh += qHigh * globalDecay;
+        if (!complete) {
+          const entry = recordPending(pending, item, n, base * globalDecay);
+          for (const p of mapping.unresolvedGroups || []) if (own(pendingByPart, p)) {
+            entry.groups.add(p);
+            recordPending(pendingByPart[p], item, n, base * globalDecay);
+          }
+        }
+        for (const role of F_ROLES) for (const id of mapping.muscles[role]) {
+          if (!own(muscles, id)) continue;
+          const m = muscles[id];
+          const beta = FATIGUE_MODEL.roles[role];
+          const load = base * localDecay * beta;
+          m.load += load;
+          m.roles[role] += load;
+          if (!m.last || time.time >= m.last.time) m.last = time;
+          m.scenarios.missingLow += low * localDecay * beta;
+          m.scenarios.missingHigh += high * localDecay * beta;
+          m.scenarios.half24 += base * half24 * beta;
+          m.scenarios.half48 += base * half48 * beta;
+          m.scenarios.roleConservative += base * localDecay * F_ROLE_ALTERNATIVES.roleConservative[role];
+          m.scenarios.roleHigh += base * localDecay * F_ROLE_ALTERNATIVES.roleHigh[role];
+          m.scenarios.rirConservative += qLow * localDecay * beta;
+          m.scenarios.rirHigh += qHigh * localDecay * beta;
+          if (standard) {
+            m.rir.total += n * beta * localDecay;
+            m.rir.known += knownRir * beta * localDecay;
+          }
+        }
+      }
+      for (const window of recent) if (age <= window.hours && channelItems.length) {
+        window.entries.push([date, { items: channelItems }]);
+        if (time.precision === 'dateOnly') window.inferredDates++;
+        if (time.precision === 'active') window.provisional++;
+        for (const type of channelTypes) if (!window.last[type] || time.time > window.last[type].time) window.last[type] = time;
+      }
+    }
+    const groups = Object.fromEntries(F_PARTS.map((part) => {
+      const ids = MUSCLES.filter((m) => m[2] === part).map(([id]) => id).filter((id) => muscles[id].last);
+      const max = Math.max(0, ...ids.map((id) => muscles[id].load));
+      return [part, { max, ids: ids.filter((id) => muscles[id].load === max) }];
+    }));
+    for (const m of Object.values(muscles)) m.rirCoverage = coverageOf(m.rir.known, m.rir.total);
+    for (const k of ['mapping', 'rir']) for (const method of ['raw', 'weighted']) {
+      const c = quality[k][method];
+      c.coverage = coverageOf(c.known, c.total);
+    }
+    const channels = Object.fromEntries(recent.map(({ hours, entries, inferredDates, provisional, last }) => {
+      const stats = calculateTrainingDose(entries);
+      const cardioWithoutDuration = stats.actions.filter((a) => a.type === 'cardio' && !a.seconds)
+        .reduce((n, a) => n + a.sets, 0);
+      return [hours, { stats, cardioWithoutDuration, inferredDates, provisional, last }];
+    }));
+    return { fatigueModelVersion: FATIGUE_MODEL.fatigueModelVersion, asOf, types, overall, muscles, groups, pending, quality, channels,
+      feedback: fatigueObservations(archive, asOf, referenceDate) };
   }
 
   function sessionFill(s) {
@@ -3254,10 +3474,8 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
       (it.also || []).forEach((p) => { sec[p] = (sec[p] || 0) + n; });
     });
     return (part) => {
-      let n = counts[part] || 0;
-      let key = part;
-      if (!n && (part === '臀' || part === '小腿')) { n = counts['腿'] || 0; key = '腿'; }
-      if (n) return { fill: PART_COLORS[key] || '#e5484d', op: Math.min(0.95, 0.35 + n * 0.09) };
+      const n = counts[part] || 0;
+      if (n) return { fill: PART_COLORS[part] || '#e5484d', op: Math.min(0.95, 0.35 + n * 0.09) };
       const m = sec[part] || 0;
       if (m) return { fill: PART_COLORS[part] || '#e5484d', op: Math.min(0.5, 0.16 + m * 0.05) };
       return { fill: 'var(--muscle)', op: 1 };
@@ -3285,50 +3503,153 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
       '</svg>';
   }
 
-  function renderRecovery() {
-    const doseDetail = $('#bodyMuscleDetail');
-    const info = {};
-    PARTS.forEach((p) => {
-      const d = lastTrainedPart(p);
-      info[p] = {
-        days: d ? dayNum(todayKey) - dayNum(d) : null,
-        pct: d ? recoveryOf(p) : null,
-      };
+  const fValue = (n, digits = 1) => n > 0 && Number(n.toFixed(digits)) === 0
+    ? '小于 ' + (10 ** -digits) : n.toFixed(digits);
+  const fScore = (n) => n === null ? '未填写' : doseNum(n) + '/10';
+  const fDelta = (n) => n === null ? '数据不足' : (n > 0 ? '+' : '') + doseNum(n);
+  const fDetails = (id, label, html) => '<details data-f-detail="' + id + '"><summary>' + label + '</summary>' + html + '</details>';
+  let fatigueView = null;
+  let fatigueHours = 72;
+
+  function trainingTimeText(entry) {
+    if (!entry) return '未记录';
+    const time = entry.precision === 'dateOnly' ? '' : ' ' + new Date(entry.time).toLocaleTimeString('zh-CN', {
+      hour: '2-digit', minute: '2-digit', hour12: false,
     });
+    return entry.date + time + '（' + (entry.paused ? '暂停中临时输入' : F_TIME_LABELS[entry.precision]) + '）';
+  }
+
+  function fPendingHtml(entries) {
+    if (!entries.actions.size) return '';
+    return '<ul class="muscle-breakdown">' + [...entries.actions.values()].map((row) =>
+      '<li>' + esc(row.name) + ' · ' + row.sets + ' 组 · 待细分残余输入 ' + fValue(row.load, 2) +
+      (row.groups.size ? '（' + [...row.groups].map(esc).join('、') + '）' : '') + '</li>').join('') + '</ul>';
+  }
+
+  function fScenariosHtml(id, row, local) {
+    return fDetails(id, '参考情景对照', '<p>36 小时基准 ' + fValue(row.load, 2) +
+      '。每次只改变一类参数，数值为条件情景结果。</p><ul class="muscle-breakdown">' +
+      Object.entries(F_SCENARIOS).filter(([key]) => local || !key.startsWith('role')).map(([key, label]) =>
+        '<li>' + label + ' · ' + fValue(row.scenarios[key], 2) + '</li>').join('') + '</ul>');
+  }
+
+  function fFeedbackHtml(view) {
+    const { latest, today, baseline } = view;
+    const scoreLine = (label, entry) => label + ' ' +
+      (entry ? fScore(entry.score) + '（' + entry.date + '）' : '未记录') +
+      (entry?.date !== today ? ' · 今天该阶段未记录' : '');
+    const pair = latest.pair;
+    const pain = latest.pain;
+    const painValue = (recorded, value) => recorded ? fScore(value) : '未记录部位';
+    const painLines = pain?.comparisons.map((row) => '<li>' + esc(row.site) + ' · 训练前 ' +
+      painValue(row.preRecorded, row.pre) + ' · 训练后 ' + painValue(row.postRecorded, row.post) +
+      ' · 变化 ' + fDelta(row.delta) + (!row.preRecorded && row.postRecorded ? ' · 训练后新增部位记录' : '') + '</li>').join('');
+    const painHtml = pain
+      ? '<p>最近疼痛观察 ' + pain.date + ' · 训练前 ' + painStatusText(pain.pre) + ' · 训练后 ' +
+        painStatusText(pain.post) + (pain.date === today ? '' : '。今天未记录疼痛观察。') + '</p>' +
+        (painLines ? fDetails('pain', '查看部位及评分变化', '<ul class="muscle-breakdown">' + painLines + '</ul>') : '')
+      : '<p>疼痛观察未记录</p>';
+    return '<p data-f-subjective>' + scoreLine('训练前疲劳', latest.pre) + ' · ' + scoreLine('训练后疲劳', latest.post) + '</p>' +
+      '<p class="muted">评分按会话日期和阶段展示，查询时刻的主观状态未知。</p>' +
+      (pair ? '<p>' + pair.date + ' 同次训练疲劳变化 ' + fDelta(pair.delta) + '</p>' : '') +
+      painHtml + fDetails('baseline', '个人训练前疲劳基线', '<p>参考日期 ' + baseline.reference + ' · 此前 28 日 ' +
+        baseline.count + ' 次有效训练前评分。</p><p>' + (baseline.median === null ? '基线数据不足（至少 7 次）' :
+          '中位数 ' + doseNum(baseline.median) + ' · MAD ' + doseNum(baseline.mad) +
+          ' · 参考日评分 ' + fScore(baseline.score) + ' · 与中位数差值 ' + fDelta(baseline.delta)) + '</p>');
+  }
+
+  function fQualityHtml(model) {
+    const { quality: q } = model;
+    const metrics = [['主要映射覆盖率', q.mapping], ['标准次数 RIR 记录覆盖率', q.rir]];
+    return fDetails('quality', '数据完整性与时间精度',
+      metrics.map(([label, c]) => '<p>' + label + ' · 原始组 ' + coverageText(c.raw.coverage) +
+        '（' + c.raw.known + '/' + c.raw.total + '） · 时间加权 ' + coverageText(c.weighted.coverage) + '</p>').join('') +
+      '<p>' + Object.entries(q.precision).map(([key, n]) => F_TIME_LABELS[key] + ' ' + n + ' 次').join(' · ') + '</p>' +
+      '<p>不可靠时间 ' + q.invalid + ' 次 · 排除未来输入 ' + q.future + ' 次 · 特殊计量抗阻组 ' +
+      q.special + ' 组（含计量冲突 ' + q.conflicts + ' 组）</p>' +
+      '<p>' + (q.firstDate ? '可观察日期跨度 ' + q.firstDate + ' 至 ' + q.lastDate : '暂无可纳入的完成记录') + '</p>' +
+      '<p>日期级输入采用会话日期当地中午，当天参考时刻上限为查询时刻。标准次数 RIR 覆盖率仅纳入计量方式明确的标准次数抗阻组。</p>' +
+      (q.specialActions.size ? '<ul class="muscle-breakdown">' + [...q.specialActions.values()].map((a) =>
+        '<li>' + esc(a.name) + ' · ' + esc(a.unit) + (a.counting === 'composite' ? ' · 复合计数' : '') +
+        (a.conflict ? ' · 计量冲突' : '') + ' · ' + a.sets + ' 组</li>').join('') + '</ul>' : '') +
+      (model.pending.actions.size ? '<p>待细分残余输入 ' + fValue(model.pending.load, 2) + '。</p>' + fPendingHtml(model.pending) : ''));
+  }
+
+  function fChannelsHtml(model) {
+    const base = model.channels[72].stats;
+    const window = model.channels[fatigueHours];
+    const { stats, cardioWithoutDuration, inferredDates, provisional, last } = window;
+    const range = '<label for="fatigueHours">回看经过时间</label> <select id="fatigueHours">' + F_WINDOWS.map((h) =>
+      '<option value="' + h + '"' + (h === fatigueHours ? ' selected' : '') + '>' + h + ' 小时</option>').join('') + '</select>';
+    const roles = Object.entries(stats.stabilityGroups).filter(([, counts]) => Object.values(counts).some(Boolean));
+    return '<p data-f-s0>最近 72 小时 · 稳定训练 ' + base.types.stability + ' 组 · 有氧时长 ' +
+      recordedDuration(base.durations.cardio) + '</p>' + fDetails('channels', '近期稳定训练与有氧 · S0', range +
+      '<p>稳定训练 ' + stats.types.stability + ' 组 · 时长 ' + recordedDuration(stats.durations.stability) + ' · 最近 ' +
+      trainingTimeText(last.stability) + '</p><p>有氧 ' + stats.types.cardio + ' 条 · 已知时长 ' + recordedDuration(stats.durations.cardio) +
+      ' · 时长未记录 ' + cardioWithoutDuration + ' 条 · 最近 ' + trainingTimeText(last.cardio) + '</p>' +
+      '<p>日期级参考 ' + inferredDates + ' 次，进行中临时输入 ' + provisional + ' 次。日期级参考可能影响小时窗口归属。</p>' +
+      (roles.length ? '<ul class="muscle-breakdown">' + roles.map(([p, counts]) =>
+        '<li>' + p + ' · ' + participationText(counts) + '</li>').join('') + '</ul>' : '') + doseActionsHtml(stats));
+  }
+
+  function fPartHtml(part, model) {
+    if (!own(model.groups, part)) return '';
+    const names = MUSCLES.filter((m) => m[2] === part);
+    const feedback = model.feedback.latest.muscles;
+    const coarse = feedback[part];
+    const unresolved = model.pending.byPart[part];
+    const group = model.groups[part];
+    return '<section class="fatigue-detail"><h4>' + part + ' · 当前 F1 局部负荷</h4>' +
+      (group.ids.length ? '<p>部位最高值 ' + fValue(group.max, 2) + ' · ' + group.ids.map(muscleLabel).join('、') + '</p>' :
+        '<p>未记录本部位的已分类输入。</p>') +
+      (coarse ? '<p>一级部位反馈 · ' + coarse.date + ' 训练后 ' + fScore(coarse.score) + '</p>' : '') +
+      (unresolved.actions.size ? '<p>本部位关联待细分残余输入 ' + fValue(unresolved.load, 2) + '</p>' + fPendingHtml(unresolved) : '') +
+      names.map(([id, label]) => {
+        const m = model.muscles[id];
+        const observation = feedback[id];
+        return fDetails('muscle-' + id, label + ' · ' + (m.last ? fValue(m.load, 2) : '未记录') +
+          (unresolved.actions.size && !m.last ? '（另有部位待细分）' : ''),
+          '<p>' + (m.last ? F_ROLES.map((role) => MUSCLE_ROLES[role] + ' ' + fValue(m.roles[role], 2)).join(' · ') : '本肌群未记录已分类输入') +
+          '</p><p>最近相关训练 ' + trainingTimeText(m.last) +
+          ' · 角色及时间加权 RIR 记录覆盖率 ' + coverageText(m.rirCoverage) + '</p>' +
+          (observation ? '<p>肌群反馈 · ' + observation.date + ' 训练后 ' + fScore(observation.score) + '</p>' : '') +
+          (m.last ? fScenariosHtml('scenarios-' + id, m, true) : ''));
+      }).join('') + '<p class="muted">同动作的历史表现可在训练动作的「趋势」中查看。</p></section>';
+  }
+
+  function renderRecovery(asOf = Date.now()) {
+    // 页面跨午夜保持打开时，原当日计时仍是已知的运行状态。
+    const model = calculateFatigueState(state.sessions, asOf, { referenceDate: selKey, activeDate: todayKey });
+    fatigueView = model;
+    const panel = $('#tBody');
+    const previous = $('#bodyMuscleDetail');
+    const opened = new Set([...panel.querySelectorAll('[data-f-detail][open]')].map((el) => el.dataset.fDetail));
+    const active = document.activeElement;
+    const focusKey = panel.contains(active) ? (active.id || active.dataset.part || active.parentElement?.dataset.fDetail) : '';
+    const max = Math.max(0, ...Object.values(model.groups).map((g) => g.max));
     const fillOf = (part) => {
-      let r = info[part];
-      if ((!r || r.pct === null) && (part === '臀' || part === '小腿')) r = info['腿'];
-      if (!r || r.pct === null) return { fill: 'var(--muscle)', op: 1 };
-      return { fill: recoveryColor(r.pct), op: 0.92 };
+      const load = model.groups[part]?.max || 0;
+      return load && max ? { fill: '#3b6fe0', op: 0.18 + 0.82 * load / max } : { fill: 'var(--muscle)', op: 1 };
     };
-    const rows = actualSessions();
-    const lastRow = rows.length ? rows[rows.length - 1] : null;
-    let lastTxt = '还没有训练记录';
-    if (lastRow) {
-      const dd = dayNum(todayKey) - dayNum(lastRow[0]);
-      lastTxt = '上次训练 ' + lastRow[0].slice(5).replace('-', '/') + ' · ' +
-        (dd === 0 ? '今天' : dd + ' 天前');
-    }
-    lastTxt += ' · 点部位查看所选统计窗口的肌群详情';
-    const list = PARTS.map((p) => {
-      const r = info[p];
-      const t = r.days === null ? '未记录' : r.days === 0 ? '今天' : r.days === 1 ? '昨天' : r.days + ' 天前';
-      const txt = r.pct === null ? t : r.pct + '% · ' + t;
-      const color = r.pct === null ? '' : ' style="color:' + recoveryColor(r.pct) + '"';
-      return '<div class="rrow" data-part="' + p + '"><span>' + p + '</span><b' + color + '>' + txt + '</b></div>';
+    const list = F_PARTS.map((p) => {
+      const g = model.groups[p];
+      const status = g.ids.length ? fValue(g.max) : model.pending.byPart[p].actions.size ? '待细分' : '未记录';
+      return '<button type="button" class="rrow" data-part="' + p + '" aria-pressed="' + (p === bodyDosePart) +
+        '" data-f-load="' + g.max + '"><span>' + p + '</span><b>' + status + '</b></button>';
     }).join('');
-    $('#tBody').innerHTML =
-      '<p class="bhint">' + lastTxt + '</p>' +
-      bodySvg(fillOf) +
-      '<div class="blegend">' +
-        '<span><i style="background:#22b573"></i>已恢复</span>' +
-        '<span><i style="background:#7fb84a"></i>基本恢复</span>' +
-        '<span><i style="background:#e0b13a"></i>一般</span>' +
-        '<span><i style="background:#f08c2e"></i>偏疲劳</span>' +
-        '<span><i style="background:#e5484d"></i>需要休息</span>' +
-      '</div>' +
-      '<div class="rgrid">' + list + '</div><div class="muscle-summary" id="bodyMuscleDetail"></div>';
-    if (doseDetail) $('#bodyMuscleDetail').replaceWith(doseDetail);
+    panel.innerHTML = '<div class="fatigue-summary"><p data-f-overall data-f-load="' + model.overall.load +
+      '">整体抗阻残余负荷 · ' + (model.types.resistance ? fValue(model.overall.load) : '暂无已记录输入') + '</p>' +
+      (model.quality.precision.active ? '<p>含进行中或暂停训练的临时输入。</p>' : '') +
+      fFeedbackHtml(model.feedback) + fChannelsHtml(model) +
+      '<p class="muted">F1 是已记录输入的残余负荷代理。图色用于当前相对比较，各部位显示最高已分类肌群负荷。</p>' +
+      bodySvg(fillOf) + '<div class="rgrid">' + list + '</div>' + fQualityHtml(model) +
+      fScenariosHtml('overall-scenarios', model.overall, false) + '</div>' +
+      '<div id="bodyFatigueDetail">' + fPartHtml(bodyDosePart, model) + '</div>' +
+      '<div class="muscle-summary" id="bodyMuscleDetail"></div>';
+    if (previous) $('#bodyMuscleDetail').replaceWith(previous);
+    panel.querySelectorAll('[data-f-detail]').forEach((el) => { el.open = opened.has(el.dataset.fDetail); });
+    if (focusKey) [...panel.querySelectorAll('button[data-part], select, [data-f-detail] > summary')].find((el) =>
+      (el.id || el.dataset.part || el.parentElement.dataset.fDetail) === focusKey)?.focus({ preventScroll: true });
   }
 
   function showMuscleDetail(el, part, stats, title) {
@@ -4046,6 +4367,7 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
     d.endAt = Date.now();
     persist();
     renderDay();
+    renderRecovery();
     showToast('训练已结束');
   });
 
@@ -4237,6 +4559,7 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
     expanded = -1;
     renderCal();
     renderDay();
+    renderRecovery();
   });
 
   $('#tBody').addEventListener('click', (e) => {
@@ -4244,9 +4567,20 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
     if (mp) {
       bodyDosePart = mp.dataset.part;
       renderBodyDoseDetail();
+      renderRecovery();
       selectPart(mp.dataset.part);
     }
   });
+
+  $('#tBody').addEventListener('change', (e) => {
+    const hours = Number(e.target.value);
+    if (e.target.id !== 'fatigueHours' || !F_WINDOWS.includes(hours)) return;
+    fatigueHours = hours;
+    renderRecovery(fatigueView.asOf);
+  });
+
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) renderRecovery(); });
+  $('[data-tab="train"]').addEventListener('click', () => renderRecovery());
 
   $('#tDay').addEventListener('click', (e) => {
     const mp = e.target.closest('[data-part]');
@@ -4283,9 +4617,9 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
         if (!set[4]) {
           renderCal();
           renderWeek();
-          renderRecovery();
           if (on) showPRToast(it, set);
         }
+        renderRecovery();
         if (on && !day.endAt && !allDone) { startRest(REST_SEC); return; }
         if (on && !day.endAt && allDone) {
           // 同一批动作只问一次；新增动作/加组后签名变化，才会再问
@@ -4304,6 +4638,7 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
         day.est = false;
         persist();
         renderDay();
+        renderRecovery();
         return;
       }
       if (act === 'stopTrain') {
@@ -4316,6 +4651,7 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
         day.endAt = Date.now();
         persist();
         renderDay();
+        renderRecovery();
         return;
       }
       if (act === 'pauseTrain') {
@@ -4325,6 +4661,7 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
         pauseRest();
         persist();
         renderDay();
+        renderRecovery();
         return;
       }
       if (act === 'resumeTrain') {
@@ -4335,6 +4672,7 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
         resumeRest();
         persist();
         renderDay();
+        renderRecovery();
         return;
       }
       if (act === 'editTrain') {
@@ -4349,6 +4687,7 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
         day.est = false;
         persist();
         renderDay();
+        renderRecovery();
         return;
       }
       if (act === 'addSet') {
@@ -4591,6 +4930,7 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
       if (done) {
         if (report) report.outerHTML = reportCard(s);
         renderWeek();
+        renderRecovery();
       }
       persistSoon();
       return;
