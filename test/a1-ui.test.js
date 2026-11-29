@@ -10,6 +10,7 @@ module.exports.run = async (t) => {
   const { $,win,click } = app;
   const snapshot = () => win.localStorage.getItem(STORE_KEY);
   const row = (key) => $('[data-a1="' + key + '"]');
+  const view = (key) => click($('[data-a1="view"][data-key="' + key + '"]'));
   const open = (detail) => { $('[data-a1-detail="' + detail + '"]').open = true; };
   const form = (id) => $('[data-a1-form="' + id + '"]');
   const value = (id, field, v) => { form(id).elements.namedItem(field).value = v; };
@@ -19,8 +20,10 @@ module.exports.run = async (t) => {
   const bytes = snapshot();
   const initial = JSON.stringify(day());
   click($('#a1Open'));
+  click(row('wizard-cancel'));
   t.contains($('#a1Panel').textContent,'信息不足','旧用户初次查看没有虚假可执行建议');
   t.eq(snapshot(),bytes,'打开及生成建议时不写入');
+  view('settings');
   open('profile');
   value('profile','goal','hypertrophy');
   const bulk = $('[data-a1-part="胸"]');
@@ -32,13 +35,16 @@ module.exports.run = async (t) => {
   t.eq(app.stored().adaptive.profile.value.musclePriorities.upper_chest,'normal','细分可覆盖批量设置');
   t.eq(JSON.stringify(day()),initial,'个人设置不修改无关会话时间戳或原字段');
   open('target');
-  const values = { groups:3,repsLow:6,repsHigh:10,rirLow:2,rirHigh:4,step:1,goal:'develop',method:'double' };
+  const values = { groups:3,repsLow:6,repsHigh:10,rirLow:2,rirHigh:4,rirMode:'explicit',step:1,goal:'develop',method:'double' };
   for (const [key,v] of Object.entries(values)) value('target',key,v);
   form('target').elements.namedItem('comparable').checked = true;
   submit('target');
+  view('advice');
   t.contains($('#a1Panel').textContent,'先明确耐受','未知耐受不提供精确应用');
-  value('restriction','tolerance','clear');
-  submit('restriction');
+  click(row('configure'));
+  value('target','tolerance','clear');
+  submit('target');
+  view('advice');
   t.contains($('#a1Panel').textContent,'负重进阶','完成确认后显示合适候选');
   const configured = snapshot();
   click(row('preview'));

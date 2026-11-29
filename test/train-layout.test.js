@@ -170,6 +170,25 @@ module.exports.run = async (t) => {
   t.eq(scrolls[0].block, 'start', '滚动到面板起始位置');
   t.eq(nav.$('#tDay').dataset.date, picked, '返回不切换选中日期');
   t.eq(snapshot(nav), beforeNav, '返回操作不写业务存档');
+
+  /* 9b) 弹窗打开时悬浮按钮让位，关闭后按原条件恢复 */
+  nav.click(nav.$('#a1Open'));
+  await wait(80);
+  t.eq(nav.$('#a1Modal').hidden, false, 'A1 弹窗已打开');
+  t.eq(nav.$('#toDayActions').hidden, true, '弹窗打开时返回按钮隐藏');
+  nav.click(nav.$('#toDayActions'));
+  t.eq(scrolls.length, 1, '隐藏状态下点击不再滚动');
+  nav.click(nav.$('#a1Close'));
+  await wait(80);
+  t.eq(nav.$('#toDayActions').hidden, false, '关闭 A1 后按原条件恢复显示');
+  nav.click(nav.$('#tplOpen'));
+  await wait(80);
+  t.eq(nav.$('#tplModal').hidden, false, '模板弹窗已打开');
+  t.eq(nav.$('#toDayActions').hidden, true, '任一业务弹窗都会让按钮隐藏');
+  nav.click(nav.$('#tplClose'));
+  await wait(80);
+  t.eq(nav.$('#toDayActions').hidden, false, '关闭模板弹窗后恢复显示');
+  t.eq(nav.$('#tDay').dataset.date, picked, '开关弹窗不改变选中日期');
   nav.close();
 
   /* 10) 习惯今日已完成项折叠同样持久化 */
