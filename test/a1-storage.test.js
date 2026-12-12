@@ -9,10 +9,10 @@ module.exports.run = async (t) => {
     try { fn(); } catch (err) { error = err.message; }
     t.contains(error,text,msg);
   };
-  for (const schemaVersion of [1,2,3,4,5]) {
+  for (const schemaVersion of [1,2,3,4,5,6]) {
     const old = { schemaVersion, sessions:{ [t.dk(-1)]:session([move()]) } };
     const result = f.prepareImport({ training:old });
-    t.eq(result.training.schemaVersion,6,'旧版迁移至 6，源版本 ' + schemaVersion);
+    t.eq(result.training.schemaVersion,7,'旧版迁移至 7，源版本 ' + schemaVersion);
     t.eq(result.training.adaptive.profile,null,'不从旧数据推断目标，源版本 ' + schemaVersion);
     t.eq(result.training.sessions[t.dk(-1)].items[0].sets[0][3],true,'保留原完成标记，源版本 ' + schemaVersion);
   }

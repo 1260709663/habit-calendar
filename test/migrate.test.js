@@ -29,7 +29,7 @@ module.exports.run = async (t) => {
   app.ensureOpen();
   app.click(app.lastItem().querySelector('.setcheck'));
   const saved = app.stored();
-  t.eq(saved.schemaVersion, 6, '落盘时应写入当前 schemaVersion');
+  t.eq(saved.schemaVersion, 7, '落盘时应写入当前 schemaVersion');
 
   const it0 = saved.sessions[dk(-2)].items[0];
   t.eq(it0.sets[0].length, 5, 'sets 应补齐到 5 位');
@@ -62,7 +62,7 @@ module.exports.run = async (t) => {
   app3.click(app3.lastItem().querySelector('.setcheck'));
   const saved3 = app3.stored();
   t.eq(saved3.sessions[dk(-2)].items[0].sets[0].length, 5, '重复迁移不应改变 sets 长度');
-  t.eq(saved3.schemaVersion, 6, 'schemaVersion 应保持 6');
+  t.eq(saved3.schemaVersion, 7, 'schemaVersion 应保持 7');
 
   // 4. 未来版本保留原始数据，禁止旧应用降级写回。
   const future = JSON.parse(JSON.stringify(current));
