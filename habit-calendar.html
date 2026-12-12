@@ -129,10 +129,8 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
 .dot{display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--muted)}
 .week{padding:14px 16px;margin-top:14px}
 .week h3{font-size:14px;margin-bottom:10px}
-.wrow{display:grid;grid-template-columns:26px 1fr 104px;align-items:center;gap:8px;margin:7px 0;font-size:12px}
 .wbar{height:8px;border-radius:99px;background:var(--cell);overflow:hidden}
 .wbar i{display:block;height:100%;background:#3b6fe0;border-radius:99px}
-.wrow b{font-weight:600;color:var(--muted);font-variant-numeric:tabular-nums;text-align:right;font-size:11px}
 .muscle-summary{margin-top:12px;font-size:13px}
 .muscle-summary details{margin:5px 0;padding:4px 0;border-bottom:1px solid var(--line)}
 .muscle-summary summary,.mapping-options summary{cursor:pointer}
@@ -150,6 +148,27 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
 .muscle-filter select,.mapping-fields select{color:inherit;background:var(--card);border:1px solid var(--line);border-radius:6px;padding:5px}
 .mapping-fields label{display:grid;gap:3px;font-size:13px}
 .fatigue-summary{font-size:13px;margin:8px 0}
+#f2Dialog{background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:16px;max-width:min(480px,94vw);max-height:86dvh;padding:18px;margin:auto}
+#f2Dialog::backdrop{background:#10182788}
+#f2Dialog label{display:grid;margin:10px 0;gap:4px}
+#f2Dialog :is(input,select,textarea,button),.f2modes button{min-height:40px;font-size:16px}
+#f2Dialog textarea{background:var(--cell);border:1px solid var(--line);color:inherit}
+#f2Dialog [role=alert]{color:#df7048}
+.f2pain{display:grid;grid-template-columns:minmax(0,1fr) 88px auto;gap:5px;margin:6px 0}
+.f2top{display:grid;grid-template-columns:auto 1fr;gap:8px 18px;background:var(--cell);padding:12px;border-radius:12px;margin:10px 0;font-size:14px}
+.f2top span,.f2top strong{text-align:right}
+.f2notice{padding:6px 10px;border-left:3px solid #df913b;background:color-mix(in srgb,#df913b 9%,var(--card))}
+.f2modes{display:flex;gap:3px;background:var(--cell);border-radius:10px;padding:3px;margin:12px 0}
+.f2modes button{flex:1;border:0;color:inherit;background:transparent;border-radius:8px;font-size:13px}
+.f2modes [aria-pressed=true]{background:#3569c7;color:white}
+#tBody .bodymap{max-width:252px}
+#tBody .rrow{min-height:40px;align-items:center;flex-wrap:wrap;gap:3px}
+#tBody .rrow[aria-pressed=true]{outline:1px solid #5283da}
+#tBody .rrow small{width:100%;text-align:right}
+#tBody{overflow-wrap:anywhere}
+#tBody .fatigue-summary>details{border-top:1px solid var(--line);margin-top:8px;padding-top:6px}
+#tBody .fatigue-summary>details>summary{font-weight:600;font-size:14px}
+.f2detail{margin:12px 0;background:var(--cell);padding:12px;border-radius:12px}
 .fatigue-summary p,.fatigue-detail p{margin:5px 0}
 .fatigue-summary summary,.fatigue-detail summary{cursor:pointer;padding:4px 0}
 .fatigue-detail{font-size:13px;margin:8px 0;overflow-wrap:anywhere}
@@ -177,7 +196,6 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
 .a1sheet .a2action{background:#3569c7;color:white;border:0;padding:9px 14px}
 .a1sheet #a1Message:not(:empty){position:sticky;top:0;background:var(--card);z-index:2;padding:8px 0}
 .weektotal{margin:0 0 8px;font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
-.weekhint{color:var(--muted);font-size:12px;margin:8px 0 0}
 .dayp{padding:16px;min-width:0}
 .dayhead{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;flex-wrap:wrap}
 .dayhead h2{font-size:17px}
@@ -555,7 +573,7 @@ details[open]>.foldhead::after{content:'▴'}
           <div id="tWeek" class="foldbody"></div>
         </details>
         <details class="card-panel week" id="tF1Fold" data-fold="tF1">
-          <summary class="foldhead"><h3>训练负荷与恢复观察</h3></summary>
+          <summary class="foldhead"><h3>训练状态与恢复</h3></summary>
           <div id="tBody" class="foldbody"></div>
         </details>
       </div>
@@ -676,6 +694,7 @@ details[open]>.foldhead::after{content:'▴'}
       </form>
     </div>
 
+    <dialog id="f2Dialog" class="a1sheet" aria-labelledby="f2Title"></dialog>
     <div class="modal" id="a1Modal" hidden>
       <section class="sheet a1sheet" role="dialog" aria-modal="true" aria-labelledby="a1Title">
         <button class="mclose" id="a1Close" type="button" aria-label="关闭">✕</button>
@@ -1734,7 +1753,7 @@ const habitApp = (() => {
      每次改动存档结构就把 SCHEMA +1，并在 MIGRATIONS 里补一步。
      没有 schemaVersion 的旧存档一律视为 1。 */
   // 同一存档键继续参与跨标签版本检查。旧版读到较新 schema 会暂停写入。
-  const SCHEMA = 7;
+  const SCHEMA = 8;
   const isRecord = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
   const own = (obj, key) => Object.prototype.hasOwnProperty.call(obj, key);
   const validPlanId = (id) => typeof id === 'string' && /^[A-Za-z0-9_-]{1,20}$/.test(id) && !own(Object.prototype, id);
@@ -1887,6 +1906,34 @@ const habitApp = (() => {
     return site && site.length <= SITE_LIMIT && !/[\x00-\x1f\x7f]/.test(site) ? site : '';
   }
 
+  const soreKeys = [...MUSCLE_BY_ID.keys(),...PARTS.filter(p => p !== '有氧').map(p => 'group:'+p)];
+  const soreName = k => MUSCLE_BY_ID.get(k)?.label || k.slice(6);
+  const soreLevels = ['无','轻微','明显','严重'];
+  const validObservationTime = t => t === null || (Number.isSafeInteger(t) && t > 0 && t < 8640000000000000);
+  function validSoreness(v) {
+    return isRecord(v) && typeof v.recorded === 'boolean' && isRecord(v.scores) &&
+      validObservationTime(v.observedAt) && (v.recorded || !Object.keys(v.scores).length) &&
+      Object.entries(v.scores).every(([k,n]) => soreKeys.includes(k) && a1Int(n,0,3));
+  }
+  function validDaily(date,r) {
+    if (!validDayKey(date) || !a1Stamp(r)) return false;
+    const v = r.value;
+    const timeOK = t => validObservationTime(t) && (t === null || toKey(new Date(t)) === date);
+    return v === null || (isRecord(v) && timeOK(v.observedAt) && validSoreness(v.soreness) &&
+      timeOK(v.soreness.observedAt) && (v.fatigue === null || a1Int(v.fatigue,0,10)) &&
+      typeof v.note === 'string' && v.note.length <= FEEDBACK_NOTE_LIMIT &&
+      typeof v.painRecorded === 'boolean' && Array.isArray(v.pains) && (v.painRecorded || !v.pains.length) &&
+      new Set(v.pains.map(p => p?.site)).size === v.pains.length &&
+      v.pains.every(p => p?.site && painSite(p.site) === p.site && a1Int(p.score,0,10)));
+  }
+  function validMuscleTarget(v) {
+    if (!isRecord(v) || Object.keys(v).some(k => !['doseRange','primaryMin'].includes(k))) return false;
+    const { doseRange:r,primaryMin:m } = v;
+    return (r != null || m != null) && (r == null || (Array.isArray(r) && r.length === 2 &&
+      r.every(n => typeof n === 'number' && Number.isSafeInteger(n*2) && n >= 0) && r[0] <= r[1])) &&
+      (m == null || (Number.isSafeInteger(m) && m >= 0 && (!r || m <= r[1])));
+  }
+
   function normalizeFeedback(raw, sessionTime = 0, issues = null) {
     const out = {};
     for (const phase of ['pre', 'post']) {
@@ -1918,6 +1965,10 @@ const habitApp = (() => {
         note: typeof input?.note === 'string' ? input.note.slice(0, FEEDBACK_NOTE_LIMIT) : '',
       };
     }
+    if (raw?.pre && own(raw.pre,'soreness')) {
+      if (validSoreness(raw.pre.soreness)) out.pre.soreness = raw.pre.soreness;
+      else if (issues) issues.fields++;
+    }
     const muscleFeedback = raw?.post?.muscleFeedback;
     out.post.muscleFeedback = {};
     if (issues && muscleFeedback != null && (!isRecord(muscleFeedback) ||
@@ -1934,7 +1985,7 @@ const habitApp = (() => {
     return out;
   }
 
-  const hasStageFeedback = (stage) => stage.fatigue !== null || stage.painRecorded || stage.note.trim() !== '' ||
+  const hasStageFeedback = (stage) => stage.soreness?.recorded || stage.fatigue !== null || stage.painRecorded || stage.note.trim() !== '' ||
     Object.keys(stage.muscleFeedback || {}).length > 0;
   const hasFeedback = (feedback) => hasStageFeedback(feedback.pre) || hasStageFeedback(feedback.post);
 
@@ -1954,13 +2005,13 @@ const habitApp = (() => {
   const A1_STATES = ['accepted', 'modified', 'rejected', 'applied', 'executed', 'reviewed', 'stale', 'cancelled'];
   const A1_TYPES = {
     hold: '维持计划', progress_reps: '次数进阶', progress_load: '负重进阶', reduce_assistance: '降低辅助',
-    transition: '转换训练阶段',
+    transition: '转换训练阶段', f2_hold:'暂缓进阶',
     review_load: '复核当前难度', add_set_candidate: '增加 1 个计划工作组', remove_set_candidate: '减少 1 个计划工作组',
     review_volume: '复核训练量', review_tolerance: '复核动作耐受', review_deload: '复核整体训练压力',
     observe_pending_change: '观察现有调整', insufficient_data: '信息不足', stale: '建议已失效',
   };
 
-  const adaptiveEmpty = () => ({ version: A1_VERSION, profile: null, exerciseTargets: {}, restrictions: {}, weekConfirmations: {}, decisions: {} });
+  const adaptiveEmpty = () => ({ version: A1_VERSION, profile: null, muscleTargets: {}, exerciseTargets: {}, restrictions: {}, weekConfirmations: {}, decisions: {} });
   const a1Int = (v, min, max) => Number.isInteger(v) && v >= min && v <= max;
   const a1Number = (v) => typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= MAX_SET_VALUE;
   const a1Text = (v, max) => typeof v === 'string' && v.length > 0 && v.length <= max && !/[\x00-\x1f\x7f]/.test(v);
@@ -2060,6 +2111,7 @@ const habitApp = (() => {
       ['restrictions', a1IdentityValid, (v) => fields(v, ['tolerance','blocked','sites','checkedOn']) &&
         a1Key(v.tolerance, A1_TOLERANCE) && typeof v.blocked === 'boolean' && validDayKey(v.checkedOn) &&
         Array.isArray(v.sites) && v.sites.length <= 12 && v.sites.every((s) => a1Text(s, SITE_LIMIT))],
+      ['muscleTargets',key => MUSCLE_BY_ID.has(key),validMuscleTarget],
       ['weekConfirmations', (key) => validDayKey(key) && weekRange(key)[0] === key, (v) =>
         fields(v, ['status','fingerprint']) && ['complete','rest'].includes(v.status) && a1Fingerprint(v.fingerprint)],
     ];
@@ -2165,6 +2217,7 @@ const habitApp = (() => {
     6: (d) => { if (!own(d, 'adaptive')) d.adaptive = adaptiveEmpty(); },
     // 6 -> 7：旧目标保留通用键，旧日期不推断轮转开关、训练分段或建议快照。
     7: () => {},
+    8: (d) => { if (!own(d,'dailyObservations')) d.dailyObservations = {}; },
   };
 
   function migrate(raw) {
@@ -2327,6 +2380,11 @@ const habitApp = (() => {
         const updatedAt = timestamp(v.updatedAt);
         const fieldsBefore = issues.fields;
         const feedback = normalizeFeedback(v.feedback, updatedAt, importing ? issues : null);
+        if (!importing && v.feedback?.pre && own(v.feedback.pre,'soreness') && !feedback.pre.soreness) issues.fields++;
+        if (feedback.pre.soreness?.observedAt && toKey(new Date(feedback.pre.soreness.observedAt)) !== k) {
+          delete feedback.pre.soreness;
+          issues.fields++;
+        }
         const startAt = timestamp(v.startAt);
         const endAt = timestamp(v.endAt);
         const invalidMetadata = importing && (['startAt', 'endAt', 'pausedAt', 'pausedMs'].some((key) =>
@@ -2386,7 +2444,13 @@ const habitApp = (() => {
       issues.adaptive = 1;
       adaptive = adaptiveEmpty();
     }
-    return { schemaVersion: SCHEMA, plan: plan, abOn: abOn, overrides: overrides, sessions: sessions,
+    const dailyObservations = {};
+    if (d && own(d,'dailyObservations') && !isRecord(d.dailyObservations)) issues.fields++;
+    else for (const [date,r] of Object.entries(d?.dailyObservations || {})) {
+      if (validDaily(date,r)) dailyObservations[date] = r;
+      else issues.fields++;
+    }
+    return { schemaVersion: SCHEMA, dailyObservations, plan: plan, abOn: abOn, overrides: overrides, sessions: sessions,
       exercises: exercises, templates: templates, exerciseMappings, adaptive };
   }
 
@@ -3218,6 +3282,7 @@ const habitApp = (() => {
       '<summary>' + title + '</summary>' +
       '<div class="feedback-fields"><label>整体疲劳' + feedbackSelect('fatigue', title + '整体疲劳', stage.fatigue) + '</label>' +
       feedbackPainHtml(s.feedback, phase) + muscle +
+      (phase==='pre'?'<button type="button" class="mini" data-f2-edit="pre">肌肉酸痛 · '+f2SoreText(stage.soreness)+'</button>':'')+
       '<label>身体反馈备注<textarea data-feedback="note" maxlength="' + FEEDBACK_NOTE_LIMIT + '">' +
       '\n' + esc(stage.note) + '</textarea></label></div></details>';
   }
@@ -3548,7 +3613,7 @@ const habitApp = (() => {
     const daysWithRecords = new Set();
     const globalRir = emptyRir();
     const bins = Object.keys(globalRir);
-    const legacy = { parts: Object.create(null), volume: 0 };
+    let volume = 0;
     let total = 0, days = 0, unresolvedResistance = 0, unresolvedStability = 0, coveredResistance = 0;
 
     function addDose(target, weight, action, rir, n) {
@@ -3579,17 +3644,13 @@ const habitApp = (() => {
           capacity: type === 'resistance' && unit === '次' && countMode === 'standard' && !assist && !conflict ? 0 : null });
         const action = actions.get(key);
         const rir = emptyRir();
-        const nav = legacy.parts[item.part] ||= { sets: 0, volume: 0 };
         total += n;
         types[type] += n;
-        nav.sets += n;
         action.sets += n;
         for (const tag of mapping.functionTags || []) action.functionTags.add(tag);
         for (const set of sets) {
           const [load, value, rawRir] = set;
-          const volume = setVol(item, set);
-          nav.volume += volume;
-          legacy.volume += volume;
+          volume += setVol(item, set);
           if (type === 'resistance') {
             const bin = rirBin(rawRir);
             rir[bin] += 1;
@@ -3665,7 +3726,7 @@ const habitApp = (() => {
       unresolved: unresolvedResistance + unresolvedStability, unresolvedResistance, unresolvedStability, unresolvedGroups,
       unresolvedStabilityGroups, unresolvedActions, coveredResistance, mappingCoverage: coverageOf(coveredResistance, types.resistance),
       globalRir, rirCoverage: coverageOf(types.resistance - globalRir.unknown, types.resistance),
-      actions: [...actions.values()], durations, tensor, legacy };
+      actions: [...actions.values()], durations, tensor, volume };
   }
   const muscleParticipation = calculateTrainingDose;
 
@@ -3766,7 +3827,9 @@ const habitApp = (() => {
     const average = dosePeriod === 'days28';
     const filter = '<div class="dose-period"><label for="dosePeriod">统计范围</label><select id="dosePeriod">' +
       mappingOptions(DOSE_PERIODS, dosePeriod) + '</select></div>';
-    const summary = '<p class="dose-summary" data-dose-overview>训练 ' + days + ' 天 · 抗阻 ' + types.resistance +
+    const summary = (total ? '<p class="weektotal">' + DOSE_PERIODS[dosePeriod] + ' ' + days + ' 练 · 已完成 ' +
+      total + ' 组 · 实际容量 ' + fmtVol(stats.volume) + '</p>' : '') +
+      '<p class="dose-summary" data-dose-overview>抗阻 ' + types.resistance +
       ' 组 · 稳定训练 ' + types.stability + ' 组 · 有氧 ' + types.cardio + ' 条' +
       '，记录时长 ' + recordedDuration(stats.durations.cardio) + '</p>' +
       '<p>抗阻主要映射覆盖率 ' + coverageText(mappingCoverage) +
@@ -3799,32 +3862,14 @@ const habitApp = (() => {
   function renderWeek() {
     const sessions = dosePeriod === 'week' ? weekSessions() : doseSessions(state.sessions, doseWindow(dosePeriod));
     const stats = calculateTrainingDose(sessions);
-    const { total: totalSets, days, legacy: { parts, volume: totalVol } } = stats;
+    const { days } = stats;
     const weekDays = dosePeriod === 'week' ? days : weekSessions().filter(([, s]) => hasCompletedWork(s)).length;
     $('#tPill').textContent = '本周 ' + weekDays + ' 练';
-    const maxVol = Math.max(1, ...PARTS.map((p) => parts[p]?.volume || 0));
-    const maxSets = Math.max(1, ...PARTS.map((p) => parts[p]?.sets || 0));
-    const useVol = totalVol > 0;
-    const rows = PARTS.map((p) => {
-      const n = parts[p]?.sets || 0;
-      const v = parts[p]?.volume || 0;
-      const w = Math.round(((useVol ? v / maxVol : n / maxSets)) * 100);
-      return '<div class="wrow"><span>' + p + '</span>' +
-        '<div class="wbar"><i style="width:' + w + '%"></i></div>' +
-        '<b>' + n + ' 组 · ' + fmtVol(v) + '</b></div>';
-    }).join('');
-    const head = totalSets
-      ? '<p class="weektotal">' + DOSE_PERIODS[dosePeriod] + ' ' + days + ' 练 · 已完成 ' + totalSets +
-        ' 组 · 实际容量 ' + fmtVol(totalVol) + '</p>'
-      : '<p class="weekhint">此窗口还没有已完成的工作组</p>';
     const el = $('#tWeek');
     const openGroups = new Set([...el.querySelectorAll('[data-muscle-group][open]')].map((node) => node.dataset.muscleGroup));
     const openMuscles = new Set([...el.querySelectorAll('[data-dose-muscle][open]')].map((node) => node.dataset.doseMuscle));
     const openTrends = new Set([...el.querySelectorAll('[data-dose-trend][open]')].map((node) => node.dataset.doseTrend));
-    const legacyOpen = $('[data-dose-legacy]', el)?.open;
-    el.innerHTML = muscleWeekHtml(stats, openGroups, openMuscles, openTrends) +
-      '<details data-dose-legacy' + (legacyOpen ? ' open' : '') + '><summary>原一级部位统计</summary>' +
-      '<p class="muted">沿用旧导航归属与容量口径。</p>' + head + rows + '</details>';
+    el.innerHTML = muscleWeekHtml(stats, openGroups, openMuscles, openTrends);
     if (bodyDosePart) showMuscleDetail($('#bodyMuscleDetail'), bodyDosePart, stats, DOSE_PERIODS[dosePeriod]);
   }
 
@@ -3983,7 +4028,7 @@ const habitApp = (() => {
       delta: feedbackScoreDelta(median, score) } };
   }
 
-  function calculateFatigueState(archive, asOf, { referenceDate, activeDate } = {}) {
+  function calculateFatigueState(archive, asOf, { referenceDate, activeDate, inputs } = {}) {
     const today = toKey(new Date(asOf));
     const muscles = Object.fromEntries(MUSCLES.map(([id]) => [id, {
       load: 0, roles: roleCounts(), scenarios: fEmpty(), rir: fCounts(), last: null,
@@ -4071,6 +4116,7 @@ const habitApp = (() => {
         if (standard) recordCoverage(quality.rir, n, knownRir, globalDecay);
 
         overall.load += base * globalDecay;
+        if (inputs) inputs.push({id:'overall',base,time,load:base*globalDecay});
         overall.scenarios.missingLow += low * globalDecay;
         overall.scenarios.missingHigh += high * globalDecay;
         overall.scenarios.half24 += base * half24;
@@ -4092,6 +4138,7 @@ const habitApp = (() => {
           const beta = FATIGUE_MODEL.roles[role];
           const load = base * localDecay * beta;
           m.load += load;
+          if (inputs) inputs.push({id,time,role,base:base*beta,load,name:item.name,n});
           m.roles[role] += load;
           if (!m.last || time.time >= m.last.time) m.last = time;
           m.scenarios.missingLow += low * localDecay * beta;
@@ -4287,36 +4334,475 @@ const habitApp = (() => {
       }).join('') + '<p class="muted">同动作的历史表现可在训练动作的「趋势」中查看。</p></section>';
   }
 
+  // F2 只使用 F1 已确定的动作输入；一次按时间递推全部历史时点。
+  const F2 = Object.freeze({ days:56, recent:28, trend:14, cool:2, expiry:24,
+    min:7, stable:14, span:21, inputs:3, stableInputs:4, weeks:3, fatigue:2, sore:2,
+    spread:0.1, relative:0.05, quantiles:[0.25,0.5,0.75,0.9] });
+  const loadNames = ['较低','平常','偏高','明显偏高'];
+  const shiftDay = (date,n) => fromDayNum(dayNum(date)+n);
+  const f2Ids = MUSCLES.map(m => m[0]);
+  const f2Group = id => 'group:'+MUSCLE_BY_ID.get(id).group;
+  function f2Quantile(sorted,p) {
+    const pos = (sorted.length-1)*p, low = Math.floor(pos);
+    return sorted[low]+(pos-low)*(sorted[Math.ceil(pos)]-sorted[low]);
+  }
+  function f2Grade(samples,value,days,weeks,reason) {
+    const sorted = samples.map(s => s.value).sort((a,b) => a-b);
+    const n = sorted.length, span = n ? dayNum(samples.at(-1).date)-dayNum(samples[0].date) : 0;
+    const [lo,mid,hi,top] = n ? F2.quantiles.map(p => f2Quantile(sorted,p)) : [];
+    const out = { n,days,weeks,span,lo,hi,value,level:null,reliable:false };
+    if (reason || n < F2.min || days < F2.inputs) return {...out,label:reason || '建立基线中'};
+    if (top-lo < Math.max(F2.spread,mid*F2.relative)) return {...out,label:'历史变化小'};
+    const level = value < lo ? 0 : value <= hi ? 1 : value <= top ? 2 : 3;
+    const reliable = n >= F2.stable && span >= F2.span && days >= F2.stableInputs && weeks >= F2.weeks;
+    return {...out,level,reliable,label:loadNames[level]+(reliable ? '' : '（初步）')};
+  }
+
+  function f2Observations(archive,asOf) {
+    const date = toKey(new Date(asOf)), history = [], pre = [], soreness = [];
+    const today = archive.dailyObservations?.[date];
+    for (let i=0;i<F2.trend;i++) {
+      const day = shiftDay(date,-i), session = archive.sessions[day];
+      const daily = archive.dailyObservations?.[day]?.value;
+      const observation = daily && (!daily.observedAt || daily.observedAt <= asOf) ? daily : null;
+      const feedback = session?.feedback;
+      const before = feedback?.pre;
+      const scores = [];
+      for (const [source,entry] of [['训练前',before],['独立观察',observation]]) {
+        const v = entry?.soreness;
+        if (!v?.recorded || v.observedAt > asOf) continue;
+        scores.push({ ...v,date:day,source });
+      }
+      scores.sort((a,b) => (b.observedAt || 0)-(a.observedAt || 0));
+      soreness.push(...scores);
+      const done = session && hasCompletedWork(session) && !(session.startAt > asOf || session.endAt > asOf);
+      if (done || (!i && before?.fatigue != null)) pre.push(day);
+      history.push({day,observation,scores,before,post:session?.endAt <= asOf ? feedback?.post : null});
+    }
+    const recent = soreness.find(s => s.observedAt ? asOf-s.observedAt <= F2.expiry*F_HOUR : s.date === date);
+    const repeats = soreKeys.filter(k => {
+      const rows = soreness.filter(s => own(s.scores,k) || !Object.keys(s.scores).length);
+      const first = rows[0], second = rows.find(s => s.date !== first?.date);
+      return first?.scores[k] >= F2.sore && second?.scores[k] >= F2.sore;
+    });
+    const pair = pre.slice(0,2).map(day => fatigueObservations(archive.sessions,asOf,day).baseline);
+    const tired = pair.length === 2 && pair.every(x => x.delta >= F2.fatigue);
+    return { history,recent,repeats,tired,pair,version:[today?.revision,today?.updatedAt,archive.sessions[date]?.feedback?.updatedAt,
+      recent?.observedAt,recent?.scores,pair.map(x => [x.reference,x.delta])] };
+  }
+
+  function f2Model(archive,asOf,activeDate) {
+    const date = toKey(new Date(asOf)), start = shiftDay(date,-F2.days);
+    const inputs = [], model = calculateFatigueState(archive.sessions,asOf,{referenceDate:date,activeDate,inputs});
+    const entries = Object.entries(archive.sessions).filter(([d,s]) => d <= date && !(s.startAt > asOf || s.endAt > asOf));
+    const monday = weekRange(date)[0], weeks = [], covered = new Set();
+    for (let i=1;i<=8;i++) {
+      const day = shiftDay(monday,-7*i);
+      const w = a1Week(archive,day);
+      w.ok = ['complete','rest'].includes(w.status) && !(archive.adaptive?.weekConfirmations?.[day]?.updatedAt > asOf);
+      if (w.ok) for (let j=0;j<7;j++) covered.add(shiftDay(day,j));
+      weeks.push(w);
+    }
+    const complete = weeks.filter(w => w.ok && w.monday >= start).length;
+    const timeline = new Map(), rows = {};
+    for (const id of ['overall',...f2Ids]) rows[id] = { samples:[],days:new Set(),sources:[],load:0 };
+    const events = inputs.sort((a,b) => a.time.time-b.time.time);
+    let cursor = 0, last = null;
+    const clock = new Date(asOf);
+    const timed = Object.entries(archive.sessions).filter(([d,s]) => d <= date && (s.startAt || s.endAt || hasCompletedWork(s)));
+    function unavailable(day,at) {
+      return timed.some(([d,s]) => {
+        if (s.startAt > at && !invalidTrainingTime(s)) return false;
+        if (s.endAt && at >= s.endAt && at-s.endAt < F2.cool*F_HOUR) return true;
+        if (s.startAt && s.startAt <= at && (s.endAt ? s.endAt > at : d === day || d === activeDate)) return true;
+        return d === day && (!s.endAt || !s.startAt || s.est || invalidTrainingTime(s) || invalidSessionTimes.has(s));
+      });
+    }
+    for (let i=F2.days;i>=1;i--) {
+      const day = shiftDay(date,-i), at = new Date(day+'T00:00:00').setHours(clock.getHours(),clock.getMinutes(),0,0);
+      const ended = timed.some(([d,s]) => d === day && s.endAt <= at && s.endAt && !s.est);
+      if ((!covered.has(day) && !ended) || unavailable(day,at)) continue;
+      for (const [id,row] of Object.entries(rows)) {
+        const half = id === 'overall' ? FATIGUE_MODEL.globalHalfLifeHours : FATIGUE_MODEL.localHalfLifeHours;
+        if (last) row.load *= 2 ** (-(at-last)/F_HOUR/half);
+      }
+      while (cursor < events.length && events[cursor].time.time <= at) {
+        const e = events[cursor++];
+        if (e.time.precision === 'active') continue;
+        const half = e.id === 'overall' ? FATIGUE_MODEL.globalHalfLifeHours : FATIGUE_MODEL.localHalfLifeHours;
+        const row = rows[e.id];
+        row.load += e.base * 2 ** (-(at-e.time.time)/F_HOUR/half);
+        row.seen = true;
+      }
+      for (const row of Object.values(rows)) if (row.seen) row.samples.push({date:day,value:row.load});
+      if (rows.overall.seen) timeline.set(day,rows.overall.load);
+      last = at;
+    }
+    const blocked = unavailable(date,asOf);
+    if (!blocked && model.types.resistance) timeline.set(date,model.overall.load);
+    for (const e of events) {
+      const row = rows[e.id];
+      if (e.time.date >= start && e.time.date < date && e.time.precision === 'exact') row.days.add(e.time.date);
+      row.sources.push(e);
+    }
+    const window = (n,offset=0) => {
+      const end = shiftDay(date,-offset), begin = shiftDay(end,1-n);
+      const stats = calculateTrainingDose(entries.filter(([d]) => d >= begin && d <= end));
+      stats.complete = Array.from({length:n},(_,i)=>shiftDay(end,-i)).every(d => covered.has(d));
+      return stats;
+    };
+    const windows = [7,14,28].map(n => window(n));
+    const prior = [1,2,3,4].map(i => window(7,i*7));
+    for (const [id,row] of Object.entries(rows)) {
+      const value = id === 'overall' ? model.overall.load : model.muscles[id].load;
+      const gap = id !== 'overall' && windows[2].unresolvedGroups[MUSCLE_BY_ID.get(id).group];
+      const reason = !row.sources.length ? (gap ? '待细分' : '未记录') :
+        row.sources.at(-1).time.date < shiftDay(date,1-F2.recent) ? '近期未记录' :
+        blocked ? '暂不评级' : gap ? '部分已记录' : '';
+      Object.assign(row,f2Grade(row.samples,value,row.days.size,complete,reason));
+      row.sources.sort((a,b) => b.load-a.load);
+    }
+    return {date,asOf,model,rows,blocked,timeline,windows,prior,weeks,obs:f2Observations(archive,asOf)};
+  }
+
+  function f2Signals(row,item,f) {
+    const m = mappingOf(item).muscles, ids = [...m.primary,...m.secondary];
+    const high = ids.filter(id => f.rows[id].reliable && f.rows[id].level >= 2);
+    const {recent,tired} = f.obs;
+    const sore = ids.filter(id => recent?.observedAt && Math.max(recent.scores[id] ?? 0,recent.scores[f2Group(id)] ?? 0) >= F2.sore);
+    const signal = [];
+    if (high.length) signal.push(high.map(muscleLabel).join('、')+'负荷偏高');
+    if (sore.length) signal.push(sore.map(muscleLabel).join('、')+'酸痛明显');
+    if (tired) signal.push('训练前疲劳持续偏高');
+    const falling = row.decline && row.f2Comparable !== false;
+    if (falling) signal.push('可比表现连续下降');
+    const pause = signal.length >= 2 && (tired || falling || high.some(id => sore.includes(id)));
+    if (!high.length && f.rows.overall.reliable && f.rows.overall.level >= 2) signal.push('整体负荷偏高');
+    return {signal,pause};
+  }
+
+  function f2Guard(row,item,f,archive) {
+    const {signal,pause} = f2Signals(row,item,f);
+    const ids = Object.values(mappingOf(item).muscles).flat();
+    const targets = ids.map(id => archive.adaptive?.muscleTargets?.[id]).filter(Boolean);
+    const version = signal.length || targets.length || f.obs.recent || f.obs.history[0].observation ?
+      [f.date,signal,f.obs.version,targets] : null;
+    const note = signal.join(' · ');
+    if (!pause || !['progress_reps','progress_load','transition','reduce_assistance','add_set_candidate'].includes(row.type)) {
+      return {...row,f2Version:version,notice:note};
+    }
+    const actual = row.evidence[0]?.actual || [], work = workSets(item), goal = row.changes[0]?.goals;
+    const safe = row.tolerance.status === 'clear' && actual.length === work.length &&
+      actual.every(([w,r,rir],i) => {
+        const {kind,split} = a2Structure(item);
+        const b = kind === row.targetConfig.structure ? row.targetConfig.blocks[Number(i>=split)] : null;
+        const range = b?.reps || row.targetReps;
+        return w === work[i][0] && r <= work[i][1] && range && r >= range[0] && r <= range[1] &&
+          rir >= (b?.rir || row.targetRir)[0];
+      });
+    const different = safe && actual.some((x,i) => x[1] !== work[i][1]);
+    const keep = different ? a2PlanGoals(item,actual,actual.map((_,i)=>goal?.ranges[i] || row.targetRir),actual) : null;
+    return {...row,type:'f2_hold',f2Version:version,notice:note,originalAdvance:row.changes[0],
+      reason:'暂缓主动进阶。'+(different ? '可维持上次完成量。' : safe ? '当前计划已与上次一致。' : '请人工核查，维持参考可能超出当前计划。'),
+      changes:keep ? [{index:row.index,identity:row.identity,...a2GoalChange(keep)}] : []};
+  }
+
+  // 观察与目标以对话框中的表单为草稿，取消不触发训练存储。
+  const f2Dialog = $('#f2Dialog');
+  const f2Scores = (n,options) => '<option value="">未填写</option>'+options.map((v,i) =>
+    '<option value="'+i+'"'+(i===n?' selected':'')+'>'+v+'</option>').join('');
+  const f2Scale = Array.from({length:11},(_,i)=>i);
+  function f2SoreText(v) {
+    if (!v?.recorded) return '未填写';
+    return Object.entries(v.scores).map(([k,n]) => soreName(k)+' '+soreLevels[n]).join('、') || '无明显酸痛';
+  }
+  function f2SoreFields(v,date) {
+    const recent = new Set();
+    for (const [,s] of doseSessions(state.sessions,[shiftDay(date,-6),date])) for (const item of s.items) {
+      if (completedWorkSets(item).length) mappingOf(item).muscles.primary.forEach(id=>recent.add(id));
+    }
+    const keys = [...new Set([...Object.keys(v?.scores || {}),...recent])];
+    const field = k => '<label>'+soreName(k)+'<select data-sore="'+k+'">'+f2Scores(v?.scores[k],soreLevels)+'</select></label>';
+    const mode = !v?.recorded ? '' : Object.keys(v.scores).length ? 'some':'none';
+    return '<label>肌肉酸痛<select name="soreMode">'+mappingOptions({'':'跳过 / 清除',none:'无明显酸痛',some:'有酸痛 · 按部位记录'},mode)+'</select></label>'+
+      '<section id="f2Sites"'+(mode==='some'?'':' hidden')+'><p>0 无 · 1 轻微 · 2 明显 · 3 严重。选未填写可删除。</p>'+
+      (keys.length ? '<b>近期训练与已选部位</b><div class="a1grid">'+keys.map(field).join('')+'</div>':'')+
+      '<details '+(!keys.length?'open':'')+'><summary>其他肌群及一级部位</summary><div class="a1grid">'+
+      soreKeys.filter(k=>!keys.includes(k)).map(field).join('')+'</div></details></section>';
+  }
+  function f2PainRow(p={}) {
+    return '<div class="f2pain"><input aria-label="疼痛部位" list="f2PainList" maxlength="'+SITE_LIMIT+'" placeholder="选择或输入部位" value="'+esc(p.site||'')+'">'+
+      '<select aria-label="疼痛程度">'+f2Scores(p.score,f2Scale)+'</select><button type="button" class="mini" data-remove-pain>删除</button></div>';
+  }
+  function f2Open(kind,key) {
+    const target = kind==='target', daily = kind==='daily';
+    if (!target && key > toKey(new Date())) return showToast('不能预填未来的身体状态');
+    const v = target ? state.adaptive.muscleTargets[key]?.value : daily ? state.dailyObservations[key]?.value : state.sessions[key]?.feedback.pre;
+    const title = target ? muscleLabel(key)+' · 每周目标' : (daily ? '独立身体观察':'训练前肌肉酸痛')+' · '+key;
+    const pain = !v?.painRecorded ? '' : v.pains.length ? 'some':'none';
+    const html = target ? '<p>均可留空。主要参与每组计 1，次要参与计 0.5，稳定参与不折算。</p><div class="a1grid">'+
+      a1Field('lower','折算下限',v?.doseRange?.[0],'number','min="0" step="0.5"')+
+      a1Field('upper','折算上限',v?.doseRange?.[1],'number','min="0" step="0.5"')+
+      a1Field('primary','主要参与下限',v?.primaryMin,'number','min="0" step="1"')+'</div>' :
+      '<p>'+(daily?'仅记录身体状态，不创建训练。':'')+(key===toKey(new Date())?'确认当前感受后保存。':'补记仅精确到日期。')+'</p>'+
+      (daily ? '<label>整体疲劳<select name="fatigue">'+f2Scores(v?.fatigue,f2Scale)+'</select></label>':'')+f2SoreFields(v?.soreness,key)+
+      (daily ? '<label>局部疼痛<select name="painMode">'+mappingOptions({'':'未填写',none:'明确无疼痛',some:'有记录'},pain)+'</select></label>'+
+        '<section id="f2Pains"'+(pain==='some'?'':' hidden')+'><datalist id="f2PainList">'+PAIN_SITES.map(p=>'<option>'+p+'</option>').join('')+
+        '</datalist><div id="f2PainRows">'+(v?.pains.length?v.pains.map(f2PainRow).join(''):f2PainRow())+'</div>'+
+        '<button class="mini" type="button" data-add-pain>＋ 添加部位</button></section>'+
+        '<label>备注<textarea name="note" maxlength="'+FEEDBACK_NOTE_LIMIT+'">\n'+esc(v?.note||'')+'</textarea></label>':'');
+    f2Dialog.innerHTML = '<form><h3 id="f2Title">'+title+'</h3>'+html+'<p role="alert"></p><div class="a1actions">'+
+      '<button class="mini a2action" type="submit">保存</button><button type="button" data-close class="mini">取消</button>'+
+      (v ? '<button type="button" data-clear class="mini">清除</button>':'')+'</div></form>';
+    const form = f2Dialog.querySelector('form'), el = form.elements;
+    const close = () => f2Dialog.close ? f2Dialog.close() : f2Dialog.removeAttribute('open');
+    const number = input => input.value === '' ? null : Number(input.value);
+    function save(clear) {
+      try {
+        if (clear && !confirm('确认清除此项记录？')) return;
+        const now = Date.now(), at = key===toKey(new Date(now)) ? now : null;
+        if (key !== selKey && !target) throw new Error('日期已变，请重新打开。');
+        if (target) {
+          const lo=number(el.lower), hi=number(el.upper), primaryMin=number(el.primary);
+          const goal = clear || [lo,hi,primaryMin].every(n=>n===null) ? null :
+            {doseRange:lo===null && hi===null ? null:[lo,hi],primaryMin};
+          if (goal && !validMuscleTarget(goal)) throw new Error('请配对填写折算范围，主要下限不能高于折算上限。');
+          commitAdaptive(a=>a1SaveConfiguration(a,'muscleTargets',key,goal,now));
+        } else {
+          const scores = {};
+          if (!clear && el.soreMode.value==='some') {
+            for (const input of form.querySelectorAll('[data-sore]')) if (input.value!=='') scores[input.dataset.sore]=number(input);
+            if (!Object.keys(scores).length && !Object.keys(v?.soreness?.scores||{}).length) throw new Error('请选择部位和程度，或选择跳过。');
+          }
+          const soreness = { recorded:!clear && (el.soreMode.value==='none'||!!Object.keys(scores).length),scores,observedAt:at };
+          // 仅修改独立观察备注时不延长酸痛时效。
+          const old = v?.soreness;
+          if (daily && old && old.recorded === soreness.recorded &&
+              soreKeys.every(k => old.scores[k] === scores[k])) soreness.observedAt = old.observedAt;
+          if (daily) {
+            const pains=[];
+            if (!clear && el.painMode.value==='some') {
+              for (const row of form.querySelectorAll('.f2pain')) {
+                const site=painSite(row.querySelector('input').value),score=number(row.querySelector('select'));
+                if (!site || score===null || pains.some(p=>p.site===site)) throw new Error('请填写不同的疼痛部位及程度。');
+                pains.push({site,score});
+              }
+              if (!pains.length) throw new Error('请添加部位或明确选择无疼痛。');
+            }
+            const value = clear ? null : {observedAt:at,soreness,pains,painRecorded:!!el.painMode.value,fatigue:number(el.fatigue),note:el.note.value};
+            if (value && !hasStageFeedback(value)) throw new Error('请填写至少一项，或取消。');
+            const record=a1WithRecord(state.dailyObservations[key],value,now);
+            if (!validDaily(key,record)) throw new Error('请核查观察内容。');
+            commitAdaptive(a=>({...a,dailyObservations:{...a.dailyObservations,[key]:record}}));
+          } else {
+            if (!soreness.recorded && !v?.soreness) { close(); return; }
+            checkAdaptiveWrite();
+            const s=state.sessions[key] || newSession();
+            const feedback={...s.feedback,pre:{...s.feedback.pre,soreness},updatedAt:Math.max(now,(s.feedback.updatedAt||0)+1)};
+            const raw=trainingRaw===null ? state : JSON.parse(trainingRaw);
+            migrate(raw);
+            const saved={...s,...raw.sessions[key],feedback,updatedAt:now};
+            const bytes=JSON.stringify({...raw,sessions:{...raw.sessions,[key]:saved}});
+            checkAdaptiveWrite();
+            localStorage.setItem(TKEY,bytes);
+            trainingRaw=bytes;
+            trainingSaveGeneration++;
+            state.sessions[key]={...s,feedback,updatedAt:now};
+          }
+        }
+        close();
+        if (kind==='pre') { renderDay(); renderCal(); }
+        if (kind==='pre') $('[data-f2-edit="pre"]')?.focus({preventScroll:true});
+        renderRecovery();
+        showToast(clear?'已清除':'已保存');
+      } catch(err) { form.querySelector('[role=alert]').textContent=err.message; }
+    }
+    form.onchange=e=>{
+      if (e.target.name==='soreMode') $('#f2Sites').hidden=e.target.value!=='some';
+      if (e.target.name==='painMode') $('#f2Pains').hidden=e.target.value!=='some';
+    };
+    form.onclick=e=>{
+      if (e.target.hasAttribute('data-close')) close();
+      if (e.target.hasAttribute('data-clear')) save(true);
+      if (e.target.hasAttribute('data-add-pain')) $('#f2PainRows').insertAdjacentHTML('beforeend',f2PainRow());
+      if (e.target.hasAttribute('data-remove-pain')) e.target.closest('.f2pain').remove();
+    };
+    form.onsubmit=e=>{e.preventDefault();save(false);};
+    if (f2Dialog.showModal) f2Dialog.showModal(); else f2Dialog.setAttribute('open','');
+  }
+  document.addEventListener('click',e=>{
+    const b=e.target.closest('[data-f2-edit]');
+    if (b) f2Open(b.dataset.f2Edit,b.dataset.id || selKey);
+  });
+  let f2View='load';
+  const f2Modes={load:'近期负荷',sore:'肌肉酸痛',dose:'7天训练量'};
+  const f2Palette={load:['#a6c8ef','#4076cb','#ed943b','#c75a15'],sore:['#95c4bd','#edca48','#ef8a2e','#cc3847']};
+  function f2Part(f,p) {
+    const ids=MUSCLES.filter(m=>m[2]===p).map(m=>m[0]);
+    const ranked=ids.map(id=>f.rows[id]).filter(r=>r.reliable).sort((a,b)=>b.level-a.level);
+    const best=ranked[0] || {level:null};
+    const sore=f.obs.recent, all=sore && !Object.keys(sore.scores).length;
+    const known=[...ids,'group:'+p].map(k=>sore?.scores[k]).filter(n=>n!=null);
+    const pain=all ? 0 : known.length ? Math.max(...known) : null;
+    const stats=f.windows[0], amount=stats.groups[p].dose;
+    const load=f.model.groups[p];
+    const label=best.level!=null ? best.label : !load.ids.length ?
+      (f.model.pending.byPart[p].actions.size?'待细分':'未记录') : ids.find(id=>f.rows[id].sources.length) ?
+        f.rows[ids.find(id=>f.rows[id].sources.length)].label : '未记录';
+    const score=f2View==='sore'?pain:best.level;
+    const color=f2View==='dose' ? amount ? {fill:'#3878cc',op:0.2+0.8*amount/Math.max(1,...Object.values(stats.groups).map(g=>g.dose))}:null :
+      score==null ? null : {fill:f2Palette[f2View][score],op:1};
+    const text=f2View==='sore' ? (soreLevels[pain]??'未记录') : f2View==='dose' ?
+      (stats.unresolvedGroups[p] && !amount?'待细分':doseNum(amount)+' 组') : label;
+    const partial=f2View==='sore' ? known.length && known.length<ids.length && !own(sore.scores,'group:'+p)
+      : f2View==='dose' ? stats.unresolvedGroups[p] : best.level!=null && ids.some(id=>f.rows[id].level==null);
+    return {ids,source:ids.filter(id=>f.rows[id]===best).map(muscleLabel).join(''),text,partial,color:color||{fill:'var(--muscle)',op:1}};
+  }
+  function f2Range(r) {
+    return '当前 '+fValue(r.value)+' · '+r.n+' 个时点 / '+r.days+' 个训练日 / '+r.weeks+' 个完整周'+
+      (r.n?' · 常见范围 '+fValue(r.lo)+'–'+fValue(r.hi):'')+' · 跨度 '+r.span+' 天';
+  }
+  function f2Detail(f,p,part) {
+    if (!part) return '';
+    const v=f.obs.recent;
+    const info=f2View==='sore' ? (v ? '<p>'+v.date+' '+(v.observedAt?new Date(v.observedAt).toTimeString().slice(0,5):'日期级')+' '+v.source+' · '+f2SoreText(v)+'</p>' :
+      '<p>暂无有效记录，过期评分可查看近14天身体状态。</p>') :
+      f2View==='load' && part.source ? '<p>最高可信等级来自'+part.source+'</p>':'';
+    return '<section class="f2detail"><button class="mini" data-f2-back>返回人体图</button><h4>'+p+' · '+f2Modes[f2View]+'</h4>'+info+
+      part.ids.map(id=>{
+        const r=f.rows[id], m=f.windows[0].muscles[id], target=state.adaptive.muscleTargets[id]?.value;
+        const last=r.sources.filter(x=>x.role==='primary').sort((a,b)=>b.time.time-a.time.time)[0]?.time;
+        const when=last ? last.precision==='exact' ? Math.floor((f.asOf-last.time)/F_HOUR)+' 小时前' : last.date :
+          r.sources.some(x=>x.role==='secondary')?'未记录主要训练，有次要参与':'未记录主要训练';
+        const value=f2View==='dose'?doseNum(m.dose)+' 折算组':f2View==='sore'?
+          (v && !Object.keys(v.scores).length?'无':soreLevels[v?.scores[id]]??'未单独记录'):r.label;
+        return '<div class="a1line"><b>'+muscleLabel(id)+' · '+value+'</b><p>最近主要训练 · '+when+'</p>'+
+          '<p>7天 '+participationText(m)+' · '+doseNum(m.dose)+' 折算组</p>'+
+          (target?'<p>'+f2Progress(m,target)+'</p>':'')+
+          (r.sources.length?fDetails('origin-'+id,'56天参考与负荷来源','<p>'+f2Range(r)+'</p>'+
+            r.sources.slice(0,5).map(e=>'<p>'+e.time.date+' · '+esc(e.name)+' '+e.n+'组 · 贡献 '+fValue(e.load,2)+'</p>').join('')):'')+'</div>';
+      }).join('')+'</section>';
+  }
+  function f2Progress(m,t) {
+    const [lo,hi]=t.doseRange||[], n=t.primaryMin;
+    return [lo==null?'':m.dose<lo?'折算差 '+doseNum(lo-m.dose)+' 组':m.dose>hi?'折算超出 '+doseNum(m.dose-hi)+' 组':'折算范围内',
+      n==null?'':m.primary<n?'主要差 '+doseNum(n-m.primary)+' 组':'主要达标'].filter(Boolean).join(' · ');
+  }
+  function f2Distribution(f,notes) {
+    const order={priority:0,normal:1,maintain:2};
+    const items=MUSCLES.map(([id,name,p])=>{
+      const priority=state.adaptive.profile?.value?.musclePriorities?.[id];
+      const t=state.adaptive.muscleTargets[id]?.value;
+      const rows=f.windows.map((s,i)=>{
+        const m=s.muscles[id], weeks=2**i;
+        const avg={primary:m.primary/weeks,dose:m.dose/weeks};
+        return '<p>'+7*weeks+'天'+(i?'周均':'')+' · 折算 '+doseNum(avg.dose)+' · 主要 '+doseNum(avg.primary)+
+          (s.unresolvedGroups[p]?' · 待细分':t?' · '+f2Progress(avg,t):'')+'</p>';
+      });
+      const weekly=f.weeks.slice(0,4).map(w=>w.ok&&!w.stats.unresolvedGroups[p]?w.stats.muscles[id]:null);
+      const valid=weekly.filter(Boolean);
+      let trend='', duration=0;
+      if (t) {
+        if (valid.length<F2.weeks || !weekly[0] || !weekly[1]) trend='完整周或映射不足，暂不判断长期偏差';
+        else for (const [field,limit,sign,label] of [['dose',t.doseRange?.[0],-1,'折算偏少'],['dose',t.doseRange?.[1],1,'折算偏多'],['primary',t.primaryMin,-1,'主要参与偏少']]) {
+          if (limit==null) continue;
+          const avg=valid.reduce((sum,m)=>sum+m[field],0)/valid.length;
+          let count=0;
+          for (const m of weekly) { if (!m || (m[field]-limit)*sign<=0) break; count++; }
+          if (count>=2 && (avg-limit)*sign>0) {
+            duration=Math.max(duration,count);
+            trend+='连续'+count+'周'+label+'（有效周均 '+doseNum(avg)+'） ';
+          }
+        }
+      } else {
+        const values=f.prior.filter(s=>s.complete&&!s.unresolvedGroups[p]).map(s=>s.muscles[id].dose).sort((a,b)=>a-b);
+        const median=values.length>=3 && f2Quantile(values,0.5);
+        if (median>0 && !f.windows[0].unresolvedGroups[p]) trend='7天已记录量较此前窗口中位数 '+fDelta(f.windows[0].muscles[id].dose-median)+' 组';
+      }
+      const absent=!f.windows[2].muscles[id].primary?28:!f.windows[1].muscles[id].primary?14:0;
+      const m=f.windows[2].muscles[id];
+      return {id,name,priority,duration,trend,html:fDetails('goal-'+id,name+' · '+(A1_PRIORITIES[priority]||'未设优先级')+' · '+doseNum(f.windows[0].muscles[id].dose)+' 组',
+        '<button class="mini" data-f2-edit="target" data-id="'+id+'">设置每周目标</button><p>折算 '+(t?.doseRange?.join('–')??'未设置')+' · 主要下限 '+(t?.primaryMin??'未设置')+'</p>'+
+        rows.join('')+'<p>'+trend+'</p>'+(absent?'<p>'+absent+'天未记录主要训练 · 28天次要 '+m.secondary+' 组，稳定参与 '+m.stabilizer+' 组</p>':''))};
+    }).sort((a,b)=>(order[a.priority]??3)-(order[b.priority]??3)||b.duration-a.duration);
+    for (const it of items) if (it.duration && (order[it.priority]<2 || it.priority==='maintain' && it.trend.includes('偏多'))) notes.push(it.name+' · '+it.trend);
+    return '<p>按已记录组数计算，滚动窗口含未确认日期。长期提醒只参考最近四个已结束自然周中的完整周。</p>'+items.map(x=>x.html).join('');
+  }
+  function f2Trend(f) {
+    const pain = v=>v?.painRecorded ? v.pains.map(x=>esc(x.site)+' '+(x.score??'未填')).join('、')||'明确无疼痛':'';
+    return '<p>空缺表示没有可用记录。独立观察不计入训练前疲劳基线。</p>'+f.obs.history.map(h=>{
+      const v=h.observation;
+      return '<div class="a1line"><b>'+h.day+'</b> · 整体负荷 '+(f.timeline.has(h.day)?fValue(f.timeline.get(h.day)):'—')+
+        '<p>训练前疲劳 '+fScore(h.before?.fatigue??null)+' '+pain(h.before)+' '+(h.post?.painRecorded?'训练后 '+pain(h.post):'')+'</p>'+
+        (v?'<p>独立观察 · 疲劳 '+fScore(v.fatigue)+' '+pain(v)+' '+esc(v.note)+'</p>':'')+
+        h.scores.map(x=>'<p>'+x.source+'酸痛 · '+f2SoreText(x)+'</p>').join('')+'</div>';
+    }).join('');
+  }
+  function f2Overview(f,parts) {
+    const {obs,rows}=f, v=obs.recent, notes=[];
+    const daily=obs.history[0].observation;
+    if (daily?.pains.some(p=>p.score>0)) notes.push('独立观察有疼痛记录，请核查身体状态');
+    if (obs.history[0].before?.pains.some(p=>p.score>0)) notes.push('训练前有疼痛记录，请核查相关动作');
+    const plan=state.sessions[selKey];
+    if (selKey>=toKey(new Date()) && plan?.items.length && a1PlanningSession(plan,selKey,f.asOf)) {
+      for (const r of calculateAdaptiveAdvice(state,{date:selKey,asOf:f.asOf},f).advice) {
+        if (r.type==='review_tolerance' && (r.tolerance.blocked||r.tolerance.concern)) notes.unshift(r.name+' · '+r.reason);
+        if (r.type==='f2_hold') notes.push(r.name+'暂缓进阶 · '+r.notice);
+      }
+    }
+    if (v && Object.values(v.scores).includes(3)) notes.push('有严重酸痛记录，请核查相关部位');
+    if (obs.repeats.length) notes.push(obs.repeats.map(soreName).join('、')+'近期两次记录明显酸痛');
+    const high=f2Ids.filter(id=>rows[id].reliable && rows[id].level>=2);
+    if (high.length) notes.push(high.map(muscleLabel).join('、')+'近期负荷偏高');
+    if (new Set(high.map(f2Group)).size>=2 && obs.tired) notes.push('多个部位负荷与训练前疲劳持续偏高，请复核整体安排');
+    const goals=f2Distribution(f,notes);
+    const summary=obs.history[0].before?.fatigue;
+    const previousPre=obs.history.find(h=>h.before?.fatigue!=null);
+    const previousSore=obs.history.find(h=>h.scores.length);
+    const missing=selKey===toKey(new Date())?'今天尚未记录':'当天未记录';
+    const level=obs.tired?'连续偏高':obs.pair.length<2||obs.pair.some(x=>x.delta===null)?'趋势数据不足':'未见连续偏高';
+    const soreTime=v ? v.date+(v.observedAt?' '+new Date(v.observedAt).toTimeString().slice(0,5):' 日期级，未联动') : '';
+    const legend=f2View==='dose'?'颜色越深，已记录折算组越多。灰色表示无已分类量。':
+      (f2View==='load'?loadNames:soreLevels).map((n,i)=>'<span style="color:'+f2Palette[f2View][i]+'">●</span> '+n).join('　')+'　灰色 · 未分级';
+    const lines=[...new Set(notes)].map(n=>'<p class="f2notice">'+esc(n)+'</p>');
+    return '<p class="muted">'+f.date+(selKey<toKey(new Date())?' · 根据现存记录重建':selKey>f.date?' · 未来计划执行前请重新核查':'')+'</p>'+
+      '<div class="f2top"><b>整体负荷</b><strong>'+rows.overall.label+'</strong><b>训练前疲劳</b><span>'+level+' · '+(summary==null?missing+(previousPre?' · 上次 '+previousPre.day:''):summary+'/10')+'</span>'+
+      '<b>肌肉酸痛</b><span>'+(v?f2SoreText(v)+' · '+soreTime:missing+(previousSore?' · 上次 '+previousSore.day+'（已过期）':''))+'</span></div>'+
+      (f.blocked?'<p>训练中、结束不足2小时或时间不明确，暂不比较负荷。</p>':'')+
+      lines.slice(0,3).join('')+(lines.length>3?fDetails('more','其他关注项',lines.slice(3).join('')):'')+
+      '<div class="a1actions"><button class="mini" data-f2-edit="daily" '+(selKey>f.date?'disabled':'')+'>记录身体状态</button><button class="mini" data-f2-advice>查看训练建议</button></div>'+
+      '<div class="f2modes">'+Object.entries(f2Modes).map(([k,n])=>'<button id="mode-'+k+'" data-mode-f2="'+k+'" aria-pressed="'+(f2View===k)+'">'+n+'</button>').join('')+'</div>'+
+      bodySvg(p=>parts[p]?.color||{fill:'var(--muscle)',op:1})+'<p class="muted">'+legend+'</p><div class="rgrid">'+
+      F_PARTS.map(p=>'<button class="rrow" data-part="'+p+'" aria-pressed="'+(p===bodyDosePart)+'" data-f-load="'+f.model.groups[p].max+'"><span>'+p+'</span><b>'+parts[p].text+'</b>'+(parts[p].partial?'<small>部分已记录</small>':'')+'</button>').join('')+'</div>'+
+      f2Detail(f,bodyDosePart,parts[bodyDosePart])+fDetails('trend','近14天身体状态',f2Trend(f))+fDetails('goals','肌群目标与训练分布',goals);
+  }
+
   function renderRecovery(asOf = Date.now()) {
     // 页面跨午夜保持打开时，原当日计时仍是已知的运行状态。
-    const model = calculateFatigueState(state.sessions, asOf, { referenceDate: selKey, activeDate: todayKey });
+    if (selKey < toKey(new Date(asOf))) {
+      const start = state.sessions[selKey]?.startAt;
+      asOf = start && toKey(new Date(start))===selKey ? start-1 : new Date(selKey+'T23:59:59').getTime();
+    }
+    const f = f2Model(state,asOf,todayKey), model = f.model;
     fatigueView = model;
     const panel = $('#tBody');
     const previous = $('#bodyMuscleDetail');
     const opened = new Set([...panel.querySelectorAll('[data-f-detail][open]')].map((el) => el.dataset.fDetail));
     const active = document.activeElement;
     const focusKey = panel.contains(active) ? (active.id || active.dataset.part || active.parentElement?.dataset.fDetail) : '';
-    const max = Math.max(0, ...Object.values(model.groups).map((g) => g.max));
-    const fillOf = (part) => {
-      const load = model.groups[part]?.max || 0;
-      return load && max ? { fill: '#3b6fe0', op: 0.18 + 0.82 * load / max } : { fill: 'var(--muscle)', op: 1 };
-    };
-    const list = F_PARTS.map((p) => {
-      const g = model.groups[p];
-      const status = g.ids.length ? fValue(g.max) : model.pending.byPart[p].actions.size ? '待细分' : '未记录';
-      return '<button type="button" class="rrow" data-part="' + p + '" aria-pressed="' + (p === bodyDosePart) +
-        '" data-f-load="' + g.max + '"><span>' + p + '</span><b>' + status + '</b></button>';
-    }).join('');
-    panel.innerHTML = '<div class="fatigue-summary"><p data-f-overall data-f-load="' + model.overall.load +
+    const parts=Object.fromEntries(F_PARTS.map(p=>[p,f2Part(f,p)]));
+    panel.innerHTML = '<div class="fatigue-summary">'+f2Overview(f,parts)+
+      '<details data-f-detail="advanced"><summary>高级分析与计算依据</summary><p>56天参考 · '+f2Range(f.rows.overall)+'</p>'+
+      '<p data-f-overall data-f-load="' + model.overall.load +
       '">整体抗阻残余负荷 · ' + (model.types.resistance ? fValue(model.overall.load) : '暂无已记录输入') + '</p>' +
       (model.quality.precision.active ? '<p>含进行中或暂停训练的临时输入。</p>' : '') +
       fFeedbackHtml(model.feedback) + fChannelsHtml(model) +
-      '<p class="muted">F1 是已记录输入的残余负荷代理。图色用于当前相对比较，各部位显示最高已分类肌群负荷。</p>' +
-      bodySvg(fillOf) + '<div class="rgrid">' + list + '</div>' + fQualityHtml(model) +
-      fScenariosHtml('overall-scenarios', model.overall, false) + '</div>' +
-      '<div id="bodyFatigueDetail">' + fPartHtml(bodyDosePart, model) + '</div>' +
-      '<div class="muscle-summary" id="bodyMuscleDetail"></div>';
-    if (previous) $('#bodyMuscleDetail').replaceWith(previous);
+      '<p class="muted">残余负荷仅反映已记录输入，等级按个人历史分位数比较，至少7个时点和3个训练日才提供初步参考。达到14个时点、跨度21天、4个训练日及3个完整周才参与联动。</p>'+fQualityHtml(model)+
+      fScenariosHtml('overall-scenarios',model.overall,false)+
+      '<div id="bodyFatigueDetail">'+fPartHtml(bodyDosePart,model)+'</div>'+
+      '<div class="muscle-summary" id="bodyMuscleDetail"></div></details></div>';
+    if (selKey < toKey(new Date())) showMuscleDetail($('#bodyMuscleDetail'),bodyDosePart,f.windows[0],'所选时点近7天');
+    else if (previous) $('#bodyMuscleDetail').replaceWith(previous);
     panel.querySelectorAll('[data-f-detail]').forEach((el) => { el.open = opened.has(el.dataset.fDetail); });
     if (focusKey) [...panel.querySelectorAll('button[data-part], select, [data-f-detail] > summary')].find((el) =>
       (el.id || el.dataset.part || el.parentElement.dataset.fDetail) === focusKey)?.focus({ preventScroll: true });
@@ -4331,6 +4817,7 @@ const habitApp = (() => {
   }
 
   function renderBodyDoseDetail() {
+    if (selKey < toKey(new Date())) return;
     const stats = calculateTrainingDose(doseSessions(state.sessions, doseWindow(dosePeriod)));
     showMuscleDetail($('#bodyMuscleDetail'), bodyDosePart, stats, DOSE_PERIODS[dosePeriod]);
   }
@@ -4643,7 +5130,8 @@ const habitApp = (() => {
     const watched = ctx.preTraining === false ? history :
       [...(archive.sessions[ctx.date]?.feedback && ctx.date <= toKey(new Date(ctx.asOf)) ? [[ctx.date, session]] : []), ...history];
     const tolerance = a1Tolerance(archive, rest, watched);
-    const evidence = a1Evidence(a2History(archive,session,history),item,identity).slice(0,4);
+    const samePlan = a2History(archive,session,history);
+    const evidence = a1Evidence(samePlan,item,identity).slice(0,4);
     const planned = workSets(item);
     const weight = planned[0]?.[0];
     const targetRir = target.rir || profile.targetRir;
@@ -4665,6 +5153,8 @@ const habitApp = (() => {
         }
       }
       return { type, reason, identity:key, name:item.name, index, validIdentity, evidence, tolerance, targetRir, targetReps,
+        f2Comparable:decline && planned.length===target.groups && planned.every(x=>x[0]===evidence[0].weight) &&
+          evidence.slice(0,3).every((e,i)=>e.date===samePlan[i]?.[0]),
         decline, targetConfig:target, changes:change ? [{ index,identity:key,...change }] : [], ...extra };
     };
     if (!validIdentity || counts.get(key) !== 1) return result('insufficient_data', '计划动作未能唯一识别。');
@@ -4778,6 +5268,7 @@ const habitApp = (() => {
       advice.type === 'add_set_candidate' ? baseline.weeks.map((w) => [w.fingerprint,w.status]) : null,
       ['add_set_candidate','remove_set_candidate','review_deload'].includes(advice.type) ? fatigue : null,
       advice.type, advice.tolerance?.observations || null,
+      ...(advice.f2Version ? [advice.f2Version] : []),
     ]);
   }
 
@@ -4790,11 +5281,11 @@ const habitApp = (() => {
     const original = advice.changes.map(({ index, identity }) => ({ index, identity,
       sets: workSets(session.items[index]).map((x) => [x[0],x[1],x[2] ?? null,x[3] === true,false]) }));
     return { ...advice, id, adaptiveDecisionVersion: A1_VERSION, target, plan, basis, original, asOf: ctx.asOf,
-      canApply: Boolean(advice.changes.length && a1PlanningSession(session, ctx.date, ctx.asOf) && !prior?.applied &&
+      canApply: Boolean((advice.manual || advice.type==='remove_set_candidate' || ctx.date === toKey(new Date(ctx.asOf))) && advice.changes.length && a1PlanningSession(session, ctx.date, ctx.asOf) && !prior?.applied &&
         !['rejected','cancelled','stale'].includes(prior?.status)), prior: prior?.status || null };
   }
 
-  function calculateAdaptiveAdvice(archive, context) {
+  function calculateAdaptiveAdvice(archive, context, viewModel = null) {
     const { asOf, date } = context;
     const baseline = adaptiveBaseline(archive, date);
     const history = a1HistoryRows(archive, asOf, date);
@@ -4820,8 +5311,12 @@ const habitApp = (() => {
       reason: declines >= 2 ? '近期训练前主观疲劳及至少两个可比动作序列同时出现变化，考虑阶段性减量。'
         : '近期有连续的较高训练前疲劳记录，可复核训练压力或主动预览减量。', changes: [], evidence: [] });
     const order = (r) => priority(r) === -1 ? 5 : priority(r);
+    const before = session.startAt && session.startAt<=asOf && toKey(new Date(session.startAt))===date ?
+      session.startAt-1 : date < toKey(new Date(asOf)) ? new Date(date+'T23:59:59').getTime() : asOf;
+    const f2 = viewModel || f2Model(archive,before);
     const advice = limited.sort((a,b) => order(a) - order(b))
-      .map((row) => a1Finalize(archive, context, session, row, baseline, fatigue));
+      .map(row => a1Finalize(archive,context,session,row.index == null ? row :
+        f2Guard(row,session.items[row.index],f2,archive),baseline,fatigue));
     return { adaptiveDecisionVersion: A1_VERSION, asOf, baseline, fatigue, advice };
   }
 
@@ -4990,7 +5485,7 @@ const habitApp = (() => {
     const adaptive = { ...archive.adaptive };
     if (kind === 'profile') adaptive.profile = a1WithRecord(adaptive.profile, value, asOf);
     else {
-      if (!['exerciseTargets','restrictions','weekConfirmations'].includes(kind)) throw new Error('配置类别无效。');
+      if (!['exerciseTargets','muscleTargets','restrictions','weekConfirmations'].includes(kind)) throw new Error('配置类别无效。');
       adaptive[kind] = { ...adaptive[kind], [key]: a1WithRecord(adaptive[kind][key], value, asOf) };
     }
     return { ...archive, adaptive: validateAdaptive(adaptive) };
@@ -5097,6 +5592,7 @@ const habitApp = (() => {
     if (!fresh) return stale();
     const { target, changes } = dec;
     const scope = dec.intent?.scope || 'session';
+    if (scope !== 'session' && changes.some(c=>c.op==='sets'||c.goals?.transition)) return stale();
     const session = archive.sessions[target.date];
     const template = archive.templates[target.type];
     const source = scope === 'template' && template ? { ...template, type: session.type, ab: session.ab } : session;
@@ -5202,10 +5698,12 @@ const habitApp = (() => {
     checkAdaptiveWrite();
     const checkedRevision = trainingRaw;
     const result = mutate(state);
+    if (result.applied === false) return result;
     const next = result.state || result;
     const saved = checkedRevision === null ? state : JSON.parse(checkedRevision);
     if ((saved.schemaVersion ?? 1) < 5 && saved !== state) migrate(saved);
     const payload = { ...state, ...saved, schemaVersion: SCHEMA, adaptive: next.adaptive };
+    if (state.dailyObservations !== next.dailyObservations) payload.dailyObservations = next.dailyObservations;
     for (const key of ['sessions','templates']) {
       const previous = state[key], draft = next[key];
       if (previous === draft) continue;
@@ -5233,6 +5731,7 @@ const habitApp = (() => {
     if (checkedRevision !== trainingRaw) throw new Error('训练存档已更新，请重新核查。');
     localStorage.setItem(TKEY, serialized);
     state.adaptive = next.adaptive;
+    state.dailyObservations = next.dailyObservations;
     state.sessions = next.sessions;
     state.templates = next.templates;
     trainingRaw = serialized;
@@ -5639,8 +6138,8 @@ const habitApp = (() => {
   function a2SelectionHtml() {
     return '<section id="a2Selection"><h4>核对本次计划</h4><p>勾选要采用的动作。只更新当天未开始的计划，完成后按实际表现记录。</p>'+
       a1Ui.selection.map((row) => '<label class="a2pick"><input type="checkbox" value="'+row.id+'" '+
-        (row.changes[0].goals?.transition ? '' : 'checked')+'> '+esc(row.name)+' · '+A1_TYPES[row.type]+
-        a2GoalHtml(row)+(row.changes[0].goals?.transition ? '<b>转换训练阶段，需单独勾选确认</b>' : '')+'</label>').join('')+
+        (row.type === 'f2_hold' || row.changes[0].goals?.transition ? '' : 'checked')+'> '+esc(row.name)+' · '+A1_TYPES[row.type]+
+        a2GoalHtml(row)+esc(row.notice || '')+(row.changes[0].goals?.transition ? '<b>转换训练阶段，需单独勾选确认</b>' : '')+'</label>').join('')+
       '<div class="a1actions"><button type="button" class="mini a2action" data-a1="apply-selected">确认采用所选建议</button>'+
       a1Button('cancel-selected','返回建议')+'</div></section>';
   }
@@ -5652,6 +6151,9 @@ const habitApp = (() => {
       '</ul><p>持续、反复或加重的不适可向专业人员咨询。</p>' : '';
     return '<div class="a1line"><b>' + esc(row.name || '整体训练') + ' · ' + A1_TYPES[row.type] + '</b>' +
       a2GoalHtml(row)+'<p>' + esc(row.reason) + '</p>' +
+      (row.notice ? '<p class="f2notice">'+esc(row.notice)+'</p>' : '')+
+      (row.originalAdvance ? a1Details('original-'+row.index,'查看原进阶方案（只读）',
+        row.originalAdvance.goals ? a2Summary(row.originalAdvance.goals.sets,row.originalAdvance.goals.assist) : '增加一个工作组') : '')+
       (diagnosis?.gaps.length ? '<p>待补充 · ' + diagnosis.gaps.map((gap) => gap.label).join('、') + '</p>' : '') +
       (row.index != null ? a1Button('configure',diagnosis?.gaps.length ? '去配置' : '编辑目标',row.index+'|'+(diagnosis?.gaps[0]?.field || 'groups')) : '') +
       (row.type === 'observe_pending_change' ? a1Button('view','查看待核查调整','history') : '') +
@@ -5699,6 +6201,7 @@ const habitApp = (() => {
           '<li>' + label + ' · 整体 F1 差 ' + signed(preview.overall[id]) + '</li>').join('') +
           preview.rirRange.map((r) => '<li>计划 RIR ' + (r.assumption === 'lower' ? '下限' : '上限') +
             ' · 整体 F1 差 ' + signed(r.overall) + '</li>').join('') + '</ul>') : '<p>当前范围无可用预览。</p>') +
+      (projection && proposal.type==='f2_hold' ? '<label><input id="f2ConfirmHold" type="checkbox"> 确认仅维持本次计划</label>' : '') +
       '<div class="a1actions">' + (projection ? a1Button('accept',a1Ui.scope === 'session' && !a1Ui.modified ? '接受草案' : '确认修改后的草案') : '') +
       a1Button('reject','拒绝') + a1Button('hide-preview','收起') + '</div>';
   }
@@ -5712,6 +6215,7 @@ const habitApp = (() => {
       const actionable = ['accepted','modified'].includes(r.status) && !r.applied && !r.conflict;
       let html = '<div class="a1line"><p><b>' + A1_TYPES[r.kind] + ' · ' + r.target.date + '</b> · ' + A1_STATE_LABELS[r.status] + '</p>' +
         '<p>' + actionNames + (r.intent ? ' · ' + A1_SCOPES[r.intent.scope] : '') + '</p>';
+      if (r.kind === 'f2_hold') html += '<p>仅维持原有表现，未增加难度。</p>';
       if (actionable) html += a1Button('apply','核查并应用',r.id) + a1Button('edit-intent','修改作用范围',r.id);
       if (r.status === 'applied') html += '<div class="a1actions"><label>实际执行日期 <input type="date" value="' +
         (r.applied.scope === 'session' ? r.target.date : toKey(new Date(asOf))) + '"></label>' + a1Button('executed','核查完整执行',r.id) + '</div>';
@@ -5808,6 +6312,7 @@ const habitApp = (() => {
     $('#a1Modal').hidden = true;
     a1Ui.preview = null;
     a1Ui.wizard = a1Ui.batch = null;
+    renderRecovery();
     ($('#a2Today') || $('#a1Open')).focus({ preventScroll:true });
   }
   $('#tDay').addEventListener('click',(e) => { if (e.target.id === 'a2Today') $('#a1Open').click(); });
@@ -6046,6 +6551,7 @@ const habitApp = (() => {
         a1Ui.preview = null;
       } else if (action === 'accept' || action === 'reject') {
         const result = action === 'reject' ? 'rejected' : a1Ui.modified ? 'modified' : 'accepted';
+        if (action==='accept' && a1Ui.preview.type==='f2_hold' && !$('#f2ConfirmHold')?.checked) throw new Error('请先勾选确认维持本次计划。');
         commitAdaptive((archive) => a1Accept(archive,a1Ui.preview,result,ctx(),a1Ui.scope));
         a1Ui.preview = null;
         a1Message(result === 'rejected' ? '已记录拒绝。' : '草案已保存。可在调整历史中核查并应用。');
@@ -6995,6 +7501,19 @@ const habitApp = (() => {
   });
 
   $('#tBody').addEventListener('click', (e) => {
+    if (e.target.dataset.modeF2) {
+      f2View=e.target.dataset.modeF2;
+      renderRecovery();
+      $('#mode-'+f2View).focus({preventScroll:true});
+      return;
+    }
+    if (e.target.hasAttribute('data-f2-advice')) { $('#a1Open').click(); return; }
+    if (e.target.hasAttribute('data-f2-back')) {
+      bodyDosePart=null;
+      renderRecovery();
+      $('#mode-'+f2View).focus();
+      return;
+    }
     const mp = e.target.closest('[data-part]');
     if (mp) {
       bodyDosePart = mp.dataset.part;
@@ -7676,7 +8195,12 @@ const habitApp = (() => {
     const addedDays = days.length;
     const retainedDays = incomingDays.length - addedDays;
     const addedTemplates = templateIds.length;
-    if (!addedDays && !addedTemplates) return { training: null, addedDays, retainedDays, addedTemplates };
+    const dailyObservations = { ...saved?.dailyObservations };
+    let addedObservations = 0;
+    for (const [date,r] of Object.entries(d.training.dailyObservations || {})) {
+      if (!own(dailyObservations,date) && r.value) { dailyObservations[date] = r; addedObservations++; }
+    }
+    if (!addedDays && !addedTemplates && !addedObservations) return { training:null,addedDays,retainedDays,addedTemplates,addedObservations };
 
     const plan = [...(saved?.plan || [])];
     const localIds = new Set(plan.map((p) => p?.id));
@@ -7696,13 +8220,13 @@ const habitApp = (() => {
     }
     for (const id of templateIds) templates[id] = d.training.templates[id];
     const newPlan = d.training.plan.filter((p) => neededIds.has(p.id) && !localIds.has(p.id));
-    const training = { ...local, ...saved, schemaVersion: SCHEMA, sessions, templates, plan: plan.concat(newPlan) };
-    return { training, addedDays, retainedDays, addedTemplates };
+    const training = { ...local, ...saved, schemaVersion: SCHEMA, sessions, dailyObservations, templates, plan: plan.concat(newPlan) };
+    return { training, addedObservations, addedDays, retainedDays, addedTemplates };
   }
 
   function mergeAdaptive(local, incoming) {
     const out = { ...adaptiveEmpty(), profile: local.profile ?? incoming.profile };
-    for (const key of ['exerciseTargets','restrictions','weekConfirmations']) {
+    for (const key of ['exerciseTargets','muscleTargets','restrictions','weekConfirmations']) {
       out[key] = { ...incoming[key], ...local[key] };
     }
     out.decisions = { ...local.decisions };
@@ -7719,7 +8243,7 @@ const habitApp = (() => {
   function hasAdaptiveConflicts(a, b) {
     const differs = (x,y) => JSON.stringify(a1Canonical(x)) !== JSON.stringify(a1Canonical(y));
     if (a.profile && b.profile && differs(a.profile,b.profile)) return true;
-    return ['exerciseTargets','restrictions','weekConfirmations','decisions'].some((key) =>
+    return ['exerciseTargets','muscleTargets','restrictions','weekConfirmations','decisions'].some((key) =>
       Object.entries(b[key]).some(([id, r]) => own(a[key], id) && differs(a[key][id], r)));
   }
 
@@ -7727,6 +8251,11 @@ const habitApp = (() => {
     if (d.partial) return appendTraining(local, d).training;
     const { training: incoming, importedDayIds } = d;
     const out = { schemaVersion: SCHEMA, sessions: { ...local.sessions } };
+    out.dailyObservations = { ...local.dailyObservations };
+    for (const [day,r] of Object.entries(incoming.dailyObservations || {})) {
+      const prev = out.dailyObservations[day];
+      if (!prev || r.updatedAt > prev.updatedAt) out.dailyObservations[day] = r;
+    }
     const localIds = new Set(local.plan.map((p) => p.id));
     out.plan = local.plan.concat(incoming.plan.filter((p) => importedDayIds.has(p.id) && !localIds.has(p.id)));
     const mergedIds = new Set(out.plan.map((p) => p.id));
@@ -7742,7 +8271,7 @@ const habitApp = (() => {
       // 明确清除也有版本。缺反馈的旧备份不参与反馈冲突。
       const incomingVersion = b.feedback.updatedAt;
       const localVersion = a.feedback.updatedAt;
-      const feedback = incomingVersion !== undefined && (localVersion === undefined || incomingVersion > localVersion)
+      const feedback = (!a.feedback.pre.soreness || b.feedback.pre.soreness) && incomingVersion !== undefined && (localVersion === undefined || incomingVersion > localVersion)
         ? b.feedback : a.feedback;
       out.sessions[k] = { ...training, feedback };
     }
@@ -7784,7 +8313,7 @@ const habitApp = (() => {
       templateIds.forEach((id) => importedDayIds.add(id));
       out.importedDayIds = importedDayIds;
       out.partial = Object.values(issues).some(Boolean);
-      if (!Object.keys(out.training.sessions).length &&
+      if (!Object.keys(out.training.sessions).length && !Object.keys(out.training.dailyObservations).length &&
         ((out.sourceRecords && issues.records) ||
           (out.partial && !templateIds.length && !importedDayIds.size))) {
         throw new Error('备份含异常训练数据，没有可恢复的记录');
@@ -7835,7 +8364,7 @@ const habitApp = (() => {
     const days = Object.values(state.sessions);
     const trainingCount = days.filter((s) => s.items.length || s.startAt || s.endAt).length;
     const feedbackCount = days.filter((s) => hasFeedback(s.feedback)).length;
-    return '本机 ' + trainingCount + ' 天训练记录和 ' + feedbackCount + ' 天身体反馈将被替换。覆盖也会替换 A1 配置和决策历史。';
+    return '本机 ' + trainingCount + ' 天训练记录和 ' + feedbackCount + ' 天身体反馈将被替换。同时替换 '+Object.keys(state.dailyObservations).length+' 条独立观察和 '+Object.keys(state.adaptive.muscleTargets).length+' 项肌群目标（含清除标记）。覆盖也会替换 A1 配置和决策历史。';
   }
 
   function takeImport(merge) {
@@ -7886,10 +8415,12 @@ const habitApp = (() => {
       if (doHabits) habitApp.check(d.previewHabit,habitRecovery);
       const empty = doTraining && !Object.keys(d.training.sessions).length;
       // 保持旧版空训练确认语义，同时要求习惯覆盖得到明确确认。
-      if (!merge && (recovering || empty || doHabits)) {
+      const replaceF2 = doTraining && (Object.keys(state.dailyObservations).length || Object.keys(state.adaptive.muscleTargets).length);
+      if (!merge && (recovering || empty || doHabits || replaceF2)) {
         let prompt = '';
         if (recovering) prompt += (empty ? '此备份没有训练日记录。' : '') + affectedTrainingText() + '确认从备份恢复？损坏原件会先另存。';
         else if (empty) prompt += '备份没有可替换的训练日记录。' + affectedTrainingText() + '确认清空这些记录？';
+        else if (replaceF2) prompt += affectedTrainingText()+'确认覆盖？';
         if (doHabits) prompt += '确认覆盖本机 ' + habitApp.archive().habits.length + ' 项习惯及删除标识？' +
           (habitRecovery ? '恢复前会另存损坏习惯原件。' : '');
         if (!confirm(prompt)) return;
@@ -8011,7 +8542,7 @@ const habitApp = (() => {
       const habitBlocked=Boolean(d.habits&&habitApp.locked());
       if (d.partial && !trainBlocked && !checkPartialImport(d,unsavedAtSelection)) return;
       const append=d.partial&&!trainBlocked ? appendTraining(state,d) : null;
-      const canAppend=Boolean(append&&(append.addedDays||append.addedTemplates));
+      const canAppend=Boolean(append&&(append.addedObservations||append.addedDays||append.addedTemplates));
       d.trainCanMerge=Boolean(d.training&&!trainBlocked&&(!d.partial||canAppend));
       d.habitCanMerge=Boolean(d.habits&&!habitBlocked);
       if(d.habitCanMerge) d.habitMerged=habitApp.merge(habitApp.archive(),d.habits);
@@ -8036,6 +8567,17 @@ const habitApp = (() => {
       const recoverable=(d.partial?'可恢复 ':'可导入 ')+ns+' 天训练。';
       const hints=[];
       if(d.training) hints.push((d.converted?'识别到 ChatGPT 导出，共 ':'备份原有 ')+d.sourceRecords+' 条训练日条目，'+recoverable);
+      if(d.training) hints.push('独立观察 '+Object.keys(d.training.dailyObservations).length+' 条，肌群目标 '+Object.keys(d.training.adaptive.muscleTargets).length+' 项（含清除标记）。'+
+        (append ? '仅追加 '+append.addedObservations+' 条新观察。' : '合并观察按较新时间整条选择，同时间保留本机。缺少酸痛字段的反馈不会替换本机已有酸痛的整份反馈。'));
+      if (d.training && !d.partial && !trainBlocked) {
+        const ties = Object.entries(d.training.dailyObservations).filter(([day,r])=>{
+          const local=state.dailyObservations[day];
+          return local?.updatedAt===r.updatedAt && JSON.stringify(a1Canonical(local.value))!==JSON.stringify(a1Canonical(r.value));
+        }).length;
+        const protectedDays = Object.entries(d.training.sessions).filter(([day,s])=>
+          state.sessions[day]?.feedback.pre.soreness && !s.feedback.pre.soreness).length;
+        if (ties || protectedDays) hints.push('合并时保留本机的同时间观察冲突 '+ties+' 条、备份缺酸痛字段的同日反馈 '+protectedDays+' 条。');
+      }
       if(d.converted) hints.push('导出的组缺少完成标记，可在导入后手动勾选。');
       if(d.habits) hints.push('文件里有 '+nh+' 个习惯及 '+d.habits.deletedHabits.length+' 个删除标识。');
       if(removed.length) {
@@ -8143,6 +8685,9 @@ const habitApp = (() => {
       try { navigator.serviceWorker.register('./sw.js').catch(() => {}); } catch (err) { /* 忽略 */ }
     }
   }
+  setInterval(() => {
+    if (!document.hidden && $('#tF1Fold').open && !$('#tab-train').hidden && !f2Dialog.open) renderRecovery();
+  },60000);
   setInterval(() => {
     const el = $('#trainClock');
     if (!el) return;

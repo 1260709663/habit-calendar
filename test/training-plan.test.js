@@ -39,7 +39,7 @@ module.exports.run = async (t) => {
   click($('#tplOpen'));
   click($('[data-tpl-save="push"]'));
   const save = stored();
-  t.eq(save.schemaVersion, 7, '写入当前存档版本');
+  t.eq(save.schemaVersion, 8, '写入当前存档版本');
   const legacy = save.sessions[oldKey].items[0];
   t.eq(legacy.note, before.note, '保留历史备注');
   t.eq(JSON.stringify(legacy.sets), '[[55,10,null,false,false],[60,8,0,false,false]]',
@@ -64,10 +64,11 @@ module.exports.run = async (t) => {
   }
   t.contains(summary(), '已完成 2/4 组', '已完成的辅助和计时组仍计入工作组数');
   t.contains(summary(), '实际容量 0 kg', '已有辅助重量和计时时长仍不计入容量');
-  for (const part of ['背', '有氧']) {
-    const row = $$('#tWeek .wrow').find((r) => r.querySelector('span').textContent === part);
-    t.eq(row.querySelector('b').textContent, '1 组 · 0 kg', part + '的周统计只计已完成组数，不计容量');
-  }
+  t.contains($('#tWeek [data-muscle-group="背"] summary').textContent, '已分类折算 1 组', '辅助引体计入背部');
+  t.contains($('#tWeek [data-dose-overview]').textContent, '有氧 1 条', '计时组单独计入有氧');
+  const monday = new Date().getDay() === 1;
+  t.contains($('#tWeek .weektotal').textContent, monday ? '已完成 2 组 · 实际容量 0 kg' : '已完成 3 组 · 实际容量 600 kg',
+    '辅助与计时组不增加容量，仅昨日也在本周时计入昨日卧推');
   t.contains(app.items()[2].querySelector('.isets').textContent, '0.5分×1', '计时组保留半分钟');
 
   click(app.items()[1].querySelector('.itemhead'));

@@ -23,12 +23,13 @@ module.exports.run = async (t) => {
     input.dispatchEvent(new win.Event('change', { bubbles: true }));
   };
   t.eq($('#dosePeriod').value, 'week', '默认本周');
-  t.contains($('[data-dose-overview]').textContent, '训练 1 天 · 抗阻 4 组 · 稳定训练 1 组', '默认总览区分训练类型且排除未来');
+  t.contains($('#tWeek .weektotal').textContent, '本周 1 练', '默认统计排除未来');
+  t.contains($('[data-dose-overview]').textContent, '抗阻 4 组 · 稳定训练 1 组', '默认总览区分训练类型');
   t.contains(summary('胸'), '已分类折算 3 组', '默认显示一级折算');
   t.contains(summary('背'), '已分类折算 0 组 · 另有 1 组主要细分待确认', '显示待确认和已分类零组');
-  t.eq($('#tWeek [data-dose-legacy]').open, false, '旧统计单独折叠');
-  click($('#tWeek [data-dose-legacy] summary'));
-  t.contains($('#tWeek .weektotal').textContent, '实际容量', '旧导航统计仍可查看');
+  t.eq($('#tWeek [data-dose-legacy]'), null, '移除旧导航部位分表');
+  t.notContains($('#tWeek').textContent, '原一级部位统计', '不再显示旧统计入口');
+  t.contains($('#tWeek .weektotal').textContent, '实际容量', '总览保留实际容量');
 
   click(group('胸').querySelector('summary'));
   const muscle = () => $('#tWeek [data-dose-muscle="sternocostal_chest"]');

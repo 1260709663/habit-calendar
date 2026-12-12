@@ -34,12 +34,12 @@ const segments = [
     "  const muscleParticipation ="
   ],
   [
-    "  const F_PARTS =",
-    "\n"
+    "  const F_HOUR =",
+    "  function sessionFill("
   ],
   [
-    "  function feedbackScoreDelta(",
-    "  function calculateFatigueState("
+    "  const F2 =",
+    "  const f2Dialog ="
   ],
   [
     "  function a1Canonical(",

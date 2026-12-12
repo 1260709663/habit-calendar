@@ -32,7 +32,7 @@ module.exports.run = (t) => {
   t.contains(body(), '今天该阶段未记录', '历史疲劳没有被当作今天的分数');
   t.contains(body(), '查询时刻的主观状态未知', '查询时刻未观察');
   t.contains(body(), '含进行中或暂停训练的临时输入', '正在训练有时间精度提示');
-  t.eq(part('腿').querySelector('b').textContent, '1.0', '腿部最大值而非相加');
+  t.eq(Number(part('腿').dataset.fLoad), 1, '腿部最大值而非相加');
   t.eq(part('臀').querySelector('b').textContent, '未记录', '臀部不借用腿部');
   t.eq(part('小腿').querySelector('b').textContent, '未记录', '小腿不借用腿部');
   t.eq(part('胸').querySelector('b').textContent, '待细分', '没有分类负荷时保留待细分');

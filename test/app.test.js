@@ -54,10 +54,10 @@ module.exports.run = async (t) => {
   const alsoTxt = it2.querySelector('.ialso') ? it2.querySelector('.ialso').textContent : '';
   t.contains(alsoTxt, '肩', '卧推没带出次要部位「肩」');
 
-  // 3. 次要部位不计入周统计组数
-  const shoulderRow = $$('#tWeek .wrow').find((r) => r.querySelector('span').textContent === '肩');
+  // 3. 未完成的卧推不增加肩部折算组数
+  const shoulderRow = $('#tWeek [data-muscle-group="肩"] summary');
   t.ok(!!shoulderRow, '周统计里找不到「肩」');
-  if (shoulderRow) t.contains(shoulderRow.querySelector('b').textContent, '0 组', '次要部位不该计入组数');
+  t.contains(shoulderRow.textContent, '已分类折算 0 组', '未完成的卧推不计入肩部参与');
 
   // 4. 改部位 + 列表去重
   goDay(-2);
