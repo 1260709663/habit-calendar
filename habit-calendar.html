@@ -3608,7 +3608,7 @@ const habitApp = (() => {
     const byKeys = (keys, init) => Object.fromEntries(keys.map((k) => [k, init()]));
     const parts = PARTS.filter((p) => p !== '有氧');
     const ids = MUSCLES.map(([id]) => id);
-    const counts = () => ({ ...roleCounts(), dose: 0, rir: emptyRir(), rirCoverage: null, contributions: new Map() });
+    const counts = () => ({ ...roleCounts(), dose: 0, effectiveDose: 0, rir: emptyRir(), rirCoverage: null, contributions: new Map() });
     const groups = byKeys(parts, counts);
     const muscles = byKeys(ids, counts);
     const stabilityGroups = byKeys(parts, roleCounts);
@@ -3628,9 +3628,12 @@ const habitApp = (() => {
 
     function addDose(target, weight, action, rir, n) {
       target.dose += n * weight;
+      const effectiveN = rir.rir0 + rir.rir1to3;
+      target.effectiveDose += effectiveN * weight;
       for (const bin of bins) target.rir[bin] += rir[bin] * weight;
-      if (!target.contributions.has(action)) target.contributions.set(action, { ...roleCounts(), dose: 0 });
+      if (!target.contributions.has(action)) target.contributions.set(action, { ...roleCounts(), dose: 0, effectiveDose: 0 });
       target.contributions.get(action).dose += n * weight;
+      target.contributions.get(action).effectiveDose += effectiveN * weight;
     }
 
     for (const entry of sessions) {
@@ -3855,6 +3858,7 @@ const habitApp = (() => {
       Object.entries(stats.groups).map(([part, group]) =>
         '<details class="dose-group" data-muscle-group="' + part + '"' + (openGroups.has(part) ? ' open' : '') +
         '><summary>' + part + ' · 已分类折算 ' + doseNum(group.dose) + ' 组' +
+        (group.dose > 0 || group.effectiveDose > 0 ? ' <span class="muted" style="white-space:nowrap">（RIR≤3 有效 ' + doseNum(group.effectiveDose) + ' 组）</span>' : '') +
         (stats.unresolvedGroups[part] ? ' · 另有 ' + stats.unresolvedGroups[part] + ' 组主要细分待确认' : '') +
         '<div class="wbar" aria-hidden="true"><i style="width:' + (100 * group.dose / max) + '%"></i></div></summary>' +
         (average ? '<p>最近28天平均每7天记录量 ' + doseNum(group.dose / 4) + ' 折算组</p>' : '') +
@@ -3940,7 +3944,8 @@ const habitApp = (() => {
   const F_PARTS = PARTS.filter((p) => p !== '有氧');
   const F_WINDOWS = [24, 72, 168];
   const FATIGUE_MODEL = Object.freeze({
-    fatigueModelVersion: 1, localHalfLifeHours: 36, globalHalfLifeHours: 36,
+    fatigueModelVersion: 2, localHalfLifeHours: 36, globalHalfLifeHours: 36,
+    compoundHalfLifeHours: 45, isolationHalfLifeHours: 27, failureExtraHalfLifeHours: 12,
     roles: Object.freeze({ primary: 1, secondary: 0.5, stabilizer: 0.25 }),
     effort: Object.freeze({ rir0: 1.25, rir1to3: 1, rir4to5: 0.75, rir6to10: 0.5, unknown: 1, nonstandard: 1 }),
   });
@@ -4038,6 +4043,15 @@ const habitApp = (() => {
       delta: feedbackScoreDelta(median, score) } };
   }
 
+  function isCompoundMapping(mapping) {
+    const groups = new Set(
+      [...(mapping?.muscles?.primary || []), ...(mapping?.muscles?.secondary || [])]
+        .map((id) => MUSCLE_BY_ID.get(id)?.group)
+        .filter(Boolean)
+    );
+    return groups.size >= 2 ? true : groups.size === 1 ? false : null;
+  }
+
   function calculateFatigueState(archive, asOf, { referenceDate, activeDate, inputs } = {}) {
     const today = toKey(new Date(asOf));
     const muscles = Object.fromEntries(MUSCLES.map(([id]) => [id, {
@@ -4113,12 +4127,31 @@ const habitApp = (() => {
           entry.sets += n;
           quality.specialActions.set(key, entry);
         }
-        const effort = (weights) => Object.entries(bins).reduce((sum, [bin, count]) => sum + weights[bin] * count, 0);
-        const base = effort(FATIGUE_MODEL.effort);
-        const low = base - 0.5 * bins.unknown;
-        const high = base + 0.25 * bins.unknown;
-        const qLow = effort(F_RIR_ALTERNATIVES.rirConservative);
-        const qHigh = effort(F_RIR_ALTERNATIVES.rirHigh);
+        const compound = isCompoundMapping(mapping);
+        const baseHalf = compound === true ? FATIGUE_MODEL.compoundHalfLifeHours
+          : compound === false ? FATIGUE_MODEL.isolationHalfLifeHours
+          : FATIGUE_MODEL.localHalfLifeHours;
+        const halfNormal = baseHalf;
+        const halfFail = baseHalf + FATIGUE_MODEL.failureExtraHalfLifeHours;
+        const decayNormal = 2 ** (-age / halfNormal);
+        const decayFail = 2 ** (-age / halfFail);
+
+        const failBins = { rir0: bins.rir0 };
+        const nonFailBins = { ...bins, rir0: 0 };
+        const effortOf = (b, weights) => Object.entries(b).reduce((sum, [bin, count]) => sum + weights[bin] * count, 0);
+        const baseNormal = effortOf(nonFailBins, FATIGUE_MODEL.effort);
+        const baseFail = effortOf(failBins, FATIGUE_MODEL.effort);
+        const base = baseNormal + baseFail;
+        const lowNormal = baseNormal - 0.5 * bins.unknown;
+        const highNormal = baseNormal + 0.25 * bins.unknown;
+        const low = lowNormal + baseFail;
+        const high = highNormal + baseFail;
+        const qLowNormal = effortOf(nonFailBins, F_RIR_ALTERNATIVES.rirConservative);
+        const qLowFail = effortOf(failBins, F_RIR_ALTERNATIVES.rirConservative);
+        const qHighNormal = effortOf(nonFailBins, F_RIR_ALTERNATIVES.rirHigh);
+        const qHighFail = effortOf(failBins, F_RIR_ALTERNATIVES.rirHigh);
+        const qLow = qLowNormal + qLowFail;
+        const qHigh = qHighNormal + qHighFail;
         const knownRir = standard ? n - bins.unknown : 0;
         const complete = mapping.mappingStatus !== 'unresolved' && !mapping.unresolvedGroups?.length &&
           mapping.muscles.primary.some((id) => MUSCLE_BY_ID.has(id));
@@ -4126,7 +4159,7 @@ const habitApp = (() => {
         if (standard) recordCoverage(quality.rir, n, knownRir, globalDecay);
 
         overall.load += base * globalDecay;
-        if (inputs) inputs.push({id:'overall',base,time,load:base*globalDecay});
+        if (inputs) inputs.push({id:'overall',base,time,load:base*globalDecay,half:FATIGUE_MODEL.globalHalfLifeHours});
         overall.scenarios.missingLow += low * globalDecay;
         overall.scenarios.missingHigh += high * globalDecay;
         overall.scenarios.half24 += base * half24;
@@ -4142,26 +4175,32 @@ const habitApp = (() => {
             recordPending(pendingByPart[p], item, n, base * globalDecay);
           }
         }
+        const nonFailN = n - bins.rir0;
+        const nonFailKnown = knownRir - bins.rir0;
         for (const role of F_ROLES) for (const id of mapping.muscles[role]) {
           if (!own(muscles, id)) continue;
           const m = muscles[id];
           const beta = FATIGUE_MODEL.roles[role];
-          const load = base * localDecay * beta;
+          const loadNormal = baseNormal * decayNormal * beta;
+          const loadFail = baseFail * decayFail * beta;
+          const load = loadNormal + loadFail;
           m.load += load;
-          if (inputs) inputs.push({id,time,role,base:base*beta,load,name:item.name,n});
+          if (inputs && baseNormal > 0) inputs.push({id,time,role,base:baseNormal*beta,load:loadNormal,half:halfNormal,name:item.name,n:nonFailN});
+          if (inputs && baseFail > 0) inputs.push({id,time,role,base:baseFail*beta,load:loadFail,half:halfFail,name:item.name,n:bins.rir0});
           m.roles[role] += load;
           if (!m.last || time.time >= m.last.time) m.last = time;
-          m.scenarios.missingLow += low * localDecay * beta;
-          m.scenarios.missingHigh += high * localDecay * beta;
+          m.scenarios.missingLow += (lowNormal * decayNormal + baseFail * decayFail) * beta;
+          m.scenarios.missingHigh += (highNormal * decayNormal + baseFail * decayFail) * beta;
           m.scenarios.half24 += base * half24 * beta;
           m.scenarios.half48 += base * half48 * beta;
-          m.scenarios.roleConservative += base * localDecay * F_ROLE_ALTERNATIVES.roleConservative[role];
-          m.scenarios.roleHigh += base * localDecay * F_ROLE_ALTERNATIVES.roleHigh[role];
-          m.scenarios.rirConservative += qLow * localDecay * beta;
-          m.scenarios.rirHigh += qHigh * localDecay * beta;
+          const decayedBase = baseNormal * decayNormal + baseFail * decayFail;
+          m.scenarios.roleConservative += decayedBase * F_ROLE_ALTERNATIVES.roleConservative[role];
+          m.scenarios.roleHigh += decayedBase * F_ROLE_ALTERNATIVES.roleHigh[role];
+          m.scenarios.rirConservative += (qLowNormal * decayNormal + qLowFail * decayFail) * beta;
+          m.scenarios.rirHigh += (qHighNormal * decayNormal + qHighFail * decayFail) * beta;
           if (standard) {
-            m.rir.total += n * beta * localDecay;
-            m.rir.known += knownRir * beta * localDecay;
+            m.rir.total += (nonFailN * decayNormal + bins.rir0 * decayFail) * beta;
+            m.rir.known += (nonFailKnown * decayNormal + bins.rir0 * decayFail) * beta;
           }
         }
       }
@@ -4415,7 +4454,7 @@ const habitApp = (() => {
     }
     const complete = weeks.filter(w => w.ok && w.monday >= start).length;
     const timeline = new Map(), rows = {};
-    for (const id of ['overall',...f2Ids]) rows[id] = { samples:[],days:new Set(),sources:[],load:0 };
+    for (const id of ['overall',...f2Ids]) rows[id] = { samples:[],days:new Set(),sources:[],loads:Object.create(null) };
     const events = inputs.sort((a,b) => a.time.time-b.time.time);
     let cursor = 0, last = null;
     const clock = new Date(asOf);
@@ -4432,20 +4471,24 @@ const habitApp = (() => {
       const day = shiftDay(date,-i), at = new Date(day+'T00:00:00').setHours(clock.getHours(),clock.getMinutes(),0,0);
       const ended = timed.some(([d,s]) => d === day && s.endAt <= at && s.endAt && !s.est);
       if ((!covered.has(day) && !ended) || unavailable(day,at)) continue;
-      for (const [id,row] of Object.entries(rows)) {
-        const half = id === 'overall' ? FATIGUE_MODEL.globalHalfLifeHours : FATIGUE_MODEL.localHalfLifeHours;
-        if (last) row.load *= 2 ** (-(at-last)/F_HOUR/half);
+      if (last) for (const row of Object.values(rows)) {
+        for (const halfKey of Object.keys(row.loads)) {
+          row.loads[halfKey] *= 2 ** (-(at-last)/F_HOUR/Number(halfKey));
+        }
       }
       while (cursor < events.length && events[cursor].time.time <= at) {
         const e = events[cursor++];
         if (e.time.precision === 'active') continue;
-        const half = e.id === 'overall' ? FATIGUE_MODEL.globalHalfLifeHours : FATIGUE_MODEL.localHalfLifeHours;
+        const half = e.half || (e.id === 'overall' ? FATIGUE_MODEL.globalHalfLifeHours : FATIGUE_MODEL.localHalfLifeHours);
         const row = rows[e.id];
-        row.load += e.base * 2 ** (-(at-e.time.time)/F_HOUR/half);
+        row.loads[half] = (row.loads[half] || 0) + e.base * 2 ** (-(at-e.time.time)/F_HOUR/half);
         row.seen = true;
       }
-      for (const row of Object.values(rows)) if (row.seen) row.samples.push({date:day,value:row.load});
-      if (rows.overall.seen) timeline.set(day,rows.overall.load);
+      for (const [id,row] of Object.entries(rows)) if (row.seen) {
+        const total = Object.values(row.loads).reduce((sum,val) => sum + val,0);
+        row.samples.push({date:day,value:total});
+        if (id === 'overall') timeline.set(day,total);
+      }
       last = at;
     }
     const blocked = unavailable(date,asOf);

@@ -13,17 +13,29 @@ module.exports.run = (t) => {
   const near = (x, y, msg) => t.ok(Math.abs(x - y) < 1e-10 * Math.max(1, Math.abs(y)), msg + ' (' + x + ' ≈ ' + y + ')');
   const jsonEq = (a, b, msg) => t.eq(JSON.stringify(a), JSON.stringify(b), msg);
 
+  const COMPOUND = FATIGUE_MODEL.compoundHalfLifeHours;
+  const ISOLATION = FATIGUE_MODEL.isolationHalfLifeHours;
+  const FAIL_EXTRA = FATIGUE_MODEL.failureExtraHalfLifeHours;
   const pulse = { [t.dk(-4)]: day(asOf - 96 * hour, [bench(10)]) };
   const end = pulse[t.dk(-4)].endAt;
   const loads = [0, 36, 72].map((h) => f1(pulse, end + h * hour).muscles.upper_chest.load);
-  jsonEq(loads, [10, 5, 2.5], '指数脉冲刚输入及 36、72 小时结果');
+  [0, 36, 72].forEach((h, i) => near(10 * 2 ** (-h / COMPOUND), loads[i],
+    '复合动作 ' + h + ' 小时按 ' + COMPOUND + ' 小时半衰期衰减'));
   t.ok(loads.every((x, i) => x >= 0 && (!i || x <= loads[i - 1])), '无新输入时非负单调');
-  near(10 * 2 ** (-10 / 36) * 2 ** (-62 / 36), loads[2], '分段衰减与一次衰减一致');
+  near(10 * 2 ** (-10 / COMPOUND) * 2 ** (-62 / COMPOUND), loads[2], '分段衰减与一次衰减一致');
   const earlier = asOf - 36 * hour;
   const two = { [toKey(new Date(earlier))]: day(earlier, [bench(10)]), [today]: day(asOf, [bench(10)]) };
   near(f1(two, asOf).overall.load, 15, '两次原始抗阻输入独立累加');
-  near(f1(two, asOf).muscles.upper_chest.load, 10 + f1(two, earlier).muscles.upper_chest.load * 0.5,
+  near(f1(two, asOf).muscles.upper_chest.load, 10 + f1(two, earlier).muscles.upper_chest.load * 2 ** (-36 / COMPOUND),
     '解析累加与递推等价');
+  const isoAt = asOf - 27 * hour;
+  const isolation = { [toKey(new Date(isoAt))]: day(isoAt, [move('腿屈伸', '腿', reps(4))]) };
+  near(f1(isolation, asOf).muscles.rectus_femoris.load, 4 * 2 ** (-27 / ISOLATION),
+    '孤立动作按 ' + ISOLATION + ' 小时半衰期衰减');
+  const failAt = asOf - (COMPOUND + FAIL_EXTRA) * hour;
+  const failure = { [toKey(new Date(failAt))]: day(failAt, [move('上斜卧推', '胸', [group(0), group(0)])]) };
+  near(f1(failure, asOf).muscles.upper_chest.load, 2 * 1.25 * 2 ** (-(COMPOUND + FAIL_EXTRA) / (COMPOUND + FAIL_EXTRA)),
+    'RIR 0 组按 ' + (COMPOUND + FAIL_EXTRA) + ' 小时半衰期衰减');
   const old = f1({ [t.dk(-20)]: day(0, [bench(10)]) }, asOf);
   t.ok(old.overall.load > 0, '超过 10 天仍按指数衰减');
   t.eq(old.quality.precision.dateOnly, 1, '旧记录无结束时间走日期级参考');

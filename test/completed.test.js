@@ -21,8 +21,9 @@ module.exports.run = async (t) => {
   const week = () => $('#tWeek .weektotal')?.textContent;
   const recovery = (p) => $('#tBody .rrow[data-part="' + p + '"] b').textContent;
   const legLoad = () => Number($('#tBody .rrow[data-part="腿"]').dataset.fLoad);
-  const expectedLoad = (currentSets) => currentSets * 2 ** (-(Date.now() - (now - 3 * 3600000)) / (36 * 3600000)) +
-    2 ** (-(Date.now() - new Date(t.dk(-7) + 'T12:00:00').getTime()) / (36 * 3600000));
+  // 深蹲与腿举都跨多个肌群，属复合动作，F1 使用复合半衰期 45 小时。
+  const expectedLoad = (currentSets) => currentSets * 2 ** (-(Date.now() - (now - 3 * 3600000)) / (45 * 3600000)) +
+    2 ** (-(Date.now() - new Date(t.dk(-7) + 'T12:00:00').getTime()) / (45 * 3600000));
   const field = (n, f) => $$('#tDay .setrow')[n].querySelector('[data-f="' + f + '"]');
 
   t.contains(summary(), '部分工作组未勾选', '结束后日汇总只保留未勾选提示');
