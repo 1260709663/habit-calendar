@@ -157,6 +157,8 @@ h1{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:8px}
 .f2pain{display:grid;grid-template-columns:minmax(0,1fr) 88px auto;gap:5px;margin:6px 0}
 .f2top{display:grid;grid-template-columns:auto 1fr;gap:8px 18px;background:var(--cell);padding:12px;border-radius:12px;margin:10px 0;font-size:14px}
 .f2top span,.f2top strong{text-align:right}
+.f2legend{display:flex;flex-wrap:wrap;justify-content:center;gap:4px 8px;font-size:12px;line-height:1.4}
+.f2legend .f2lg{white-space:nowrap}
 .f2notice{padding:6px 10px;border-left:3px solid #df913b;background:color-mix(in srgb,#df913b 9%,var(--card))}
 .f2modes{display:flex;gap:3px;background:var(--cell);border-radius:10px;padding:3px;margin:12px 0}
 .f2modes button{flex:1;border:0;color:inherit;background:transparent;border-radius:8px;font-size:13px}
@@ -442,12 +444,24 @@ details[open]>.foldhead::after{content:'▴'}
   z-index:45;padding:8px 12px;border:1px solid var(--line);border-radius:999px;background:var(--card);
   color:var(--ink);font-size:12px;box-shadow:0 8px 20px -12px rgba(0,0,0,.45)}
 .jumpday[hidden],body:has(.modal:not([hidden])) .jumpday{display:none}
-/* 移动端为 F1 数值保留侧边空间；休息计时显示时，按钮移到计时条上方。 */
+/* 移动端返回按钮使用页面底部安全留白避让，不挤压横向宽度；休息计时显示时，按钮移到计时条上方。 */
 @media (max-width:820px){
+  body{padding-bottom:calc(76px + env(safe-area-inset-bottom,0px))}
+  body:has(#restBar:not([hidden])){padding-bottom:calc(178px + env(safe-area-inset-bottom,0px))}
   .jumpday{bottom:calc(16px + env(safe-area-inset-bottom,0px));width:44px;height:44px;padding:0;font-size:20px}
   .jumpday span{display:none}
   body:has(#restBar:not([hidden])) .jumpday{bottom:calc(118px + env(safe-area-inset-bottom,0px))}
-  #tBody{padding-inline-end:48px}
+  /* 动作卡片头部改为两行排版：第一行部位+完整动作名+折叠箭头，第二行次要部位+计划组数+PR徽章 */
+  .itemhead{flex-wrap:wrap;gap:4px 8px;padding:10px 12px}
+  .itemhead .ipart{order:1}
+  .itemhead .iname{order:2;flex:1 1 0;min-width:0;white-space:normal;overflow:visible;text-overflow:clip;line-height:1.35}
+  .itemhead .iedit{display:none}
+  .itemhead::after{content:'▾';order:3;color:var(--muted);font-size:12px;line-height:1;flex:none}
+  .item.open .itemhead::after{content:'▴'}
+  .itemhead::before{content:'';order:4;flex:0 0 100%;height:0;margin:-4px 0 0}
+  .itemhead .ialso{order:5}
+  .itemhead .isets{order:6;font-size:12px}
+  .itemhead .prbadge{order:7}
 }
 #tDay{scroll-margin-top:10px}
 .hviews,.hactions{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:10px 0}
@@ -561,13 +575,12 @@ details[open]>.foldhead::after{content:'▴'}
             <div class="legend" id="tLegend"></div>
           </div>
         </details>
-        <details class="card-panel week" id="tA1Fold" data-fold="tA1">
-          <summary class="foldhead"><h3>训练建议</h3></summary>
-          <div class="foldbody"><div class="dose-main">
+        <div class="card-panel week" id="tA1Card">
+          <div class="dose-main">
             <span class="muted">核查本次目标与最近表现</span>
             <button class="mini" id="a1Open" type="button">训练建议</button>
-          </div></div>
-        </details>
+          </div>
+        </div>
         <details class="card-panel week" id="tD1Fold" data-fold="tD1">
           <summary class="foldhead"><h3>训练量统计</h3></summary>
           <div id="tWeek" class="foldbody"></div>
@@ -2900,11 +2913,11 @@ const habitApp = (() => {
       if (prevTotals && prevTotals.pendingN) {
         d += '<span class="rmuted">上次有工作组未勾选</span>';
       }
-      rows.push('<div class="rline"><span class="rkey">旧口径实际容量</span>' + fmtVol(vol) + d + '</div>');
+      rows.push('<div class="rline"><span class="rkey">实际容量</span>' + fmtVol(vol) + d + '</div>');
     }
 
     if (rirLow || rirHigh) {
-      rows.push('<div class="rline"><span class="rkey">原 RIR 摘要</span>' +
+      rows.push('<div class="rline"><span class="rkey">余力(RIR)</span>' +
         (rirLow ? rirLow + ' 组 RIR≤1' : '') +
         (rirLow && rirHigh ? '<span class="rsep">·</span>' : '') +
         (rirHigh ? rirHigh + ' 组 RIR≥4' : '') + '</div>');
@@ -3295,7 +3308,7 @@ const habitApp = (() => {
     const painRows = painComparisons(pre, post).map(({ site, pre: a, post: b }) =>
       '<tr><th scope="row">' + esc(site) + '</th><td>' + scoreText(a) + '</td><td>' + scoreText(b) +
         '</td><td>' + delta(a, b) + '</td></tr>').join('');
-    const muscles = muscleFeedbackKeys.filter((p) => p in post.muscleFeedback)
+    const muscles = PARTS.filter((p) => p in post.muscleFeedback)
       .map((p) => muscleLabel(p) + ' ' + scoreText(post.muscleFeedback[p])).join(' · ');
     return '<section class="feedback-summary"><h3>身体反馈总结</h3>' +
       '<p class="feedback-fatigue">疲劳 · 训练前 ' + scoreText(pre.fatigue) + ' · 训练后 ' +
@@ -3508,9 +3521,6 @@ const habitApp = (() => {
       feedbackCard(s, 'pre', openFeedback.includes('pre')) +
       feelHtml +
       (s.endAt || hasStageFeedback(s.feedback.post) ? feedbackCard(s, 'post', openFeedback.includes('post')) : '') +
-      (s.items.length && !s.endAt ? '<div class="a2strip"><span>'+esc(labelOf(s.type))+(AB_ON ? ' '+s.ab : '')+
-        ' · '+s.items.length+' 个动作 · '+s.items.reduce((n,it) => n+workSets(it).length,0)+' 个计划组</span>' +
-        '<button type="button" class="mini" id="a2Today">查看训练建议</button></div>' : '') +
       '<div class="items">' +
         (itemsHtml || '<p class="emptyday">还没有动作。点「＋ 添加动作」开始，或者复制上次同类型。</p>') +
       '</div>' +
@@ -3539,7 +3549,7 @@ const habitApp = (() => {
       '<p class="addhint" id="addHint">点动作直接填入，也可以手动输入。</p>' +
       '</div>' +
       '</div>' +
-      '<div class="daysum">' + daySumText(s) + '</div>' +
+      (daySumText(s) ? '<div class="daysum">' + daySumText(s) + '</div>' : '<div class="daysum" hidden></div>') +
       (partList ? '<details class="dayanalysis" data-day-analysis' + (analysisOpen ? ' open' : '') + '>' +
         '<summary>部位分析（这次练到）</summary>' +
         '<div class="bodybox"><h4>这次练到 · 原一级部位</h4>' + bodySvg(sessionFill(s)) +
@@ -4761,18 +4771,19 @@ const habitApp = (() => {
     const previousSore=obs.history.find(h=>h.scores.length);
     const missing=selKey===toKey(new Date())?'今天尚未记录':'当天未记录';
     const level=obs.tired?'连续偏高':obs.pair.length<2||obs.pair.some(x=>x.delta===null)?'趋势数据不足':'未见连续偏高';
-    const soreTime=v ? v.date+(v.observedAt?' '+new Date(v.observedAt).toTimeString().slice(0,5):' 日期级，未联动') : '';
+    const soreDay=v ? (v.date===toKey(new Date())?'今天':v.date.slice(5)) : '';
+    const soreTime=v ? (v.observedAt?'<span style="white-space:nowrap">'+soreDay+' '+new Date(v.observedAt).toTimeString().slice(0,5)+'</span>':soreDay+' 日期级，未联动') : '';
     const legend=f2View==='dose'?'颜色越深，已记录折算组越多。灰色表示无已分类量。':
-      (f2View==='load'?loadNames:soreLevels).map((n,i)=>'<span style="color:'+f2Palette[f2View][i]+'">●</span> '+n).join('　')+'　灰色 · 未分级';
+      (f2View==='load'?loadNames:soreLevels).map((n,i)=>'<span class="f2lg"><span style="color:'+f2Palette[f2View][i]+'">●</span> '+n+'</span>').join('')+'<span class="f2lg"><span style="color:var(--muscle)">●</span> 未分级</span>';
     const lines=[...new Set(notes)].map(n=>'<p class="f2notice">'+esc(n)+'</p>');
     return '<p class="muted">'+f.date+(selKey<toKey(new Date())?' · 根据现存记录重建':selKey>f.date?' · 未来计划执行前请重新核查':'')+'</p>'+
       '<div class="f2top"><b>整体负荷</b><strong>'+rows.overall.label+'</strong><b>训练前疲劳</b><span>'+level+' · '+(summary==null?missing+(previousPre?' · 上次 '+previousPre.day:''):summary+'/10')+'</span>'+
       '<b>肌肉酸痛</b><span>'+(v?f2SoreText(v)+' · '+soreTime:missing+(previousSore?' · 上次 '+previousSore.day+'（已过期）':''))+'</span></div>'+
       (f.blocked?'<p>训练中、结束不足2小时或时间不明确，暂不比较负荷。</p>':'')+
       lines.slice(0,3).join('')+(lines.length>3?fDetails('more','其他关注项',lines.slice(3).join('')):'')+
-      '<div class="a1actions"><button class="mini" data-f2-edit="daily" '+(selKey>f.date?'disabled':'')+'>记录身体状态</button><button class="mini" data-f2-advice>查看训练建议</button></div>'+
+      '<div class="a1actions"><button class="mini" data-f2-edit="daily" '+(selKey>f.date?'disabled':'')+'>记录身体状态</button></div>'+
       '<div class="f2modes">'+Object.entries(f2Modes).map(([k,n])=>'<button id="mode-'+k+'" data-mode-f2="'+k+'" aria-pressed="'+(f2View===k)+'">'+n+'</button>').join('')+'</div>'+
-      bodySvg(p=>parts[p]?.color||{fill:'var(--muscle)',op:1})+'<p class="muted">'+legend+'</p><div class="rgrid">'+
+      bodySvg(p=>parts[p]?.color||{fill:'var(--muscle)',op:1})+'<p class="muted f2legend">'+legend+'</p><div class="rgrid">'+
       F_PARTS.map(p=>'<button class="rrow" data-part="'+p+'" aria-pressed="'+(p===bodyDosePart)+'" data-f-load="'+f.model.groups[p].max+'"><span>'+p+'</span><b>'+parts[p].text+'</b>'+(parts[p].partial?'<small>部分已记录</small>':'')+'</button>').join('')+'</div>'+
       f2Detail(f,bodyDosePart,parts[bodyDosePart])+fDetails('trend','近14天身体状态',f2Trend(f))+fDetails('goals','肌群目标与训练分布',goals);
   }
@@ -6313,9 +6324,8 @@ const habitApp = (() => {
     a1Ui.preview = null;
     a1Ui.wizard = a1Ui.batch = null;
     renderRecovery();
-    ($('#a2Today') || $('#a1Open')).focus({ preventScroll:true });
+    $('#a1Open')?.focus({ preventScroll:true });
   }
-  $('#tDay').addEventListener('click',(e) => { if (e.target.id === 'a2Today') $('#a1Open').click(); });
   $('#a1Open').addEventListener('click', () => {
     a1Ui.index = 0;
     a1Ui.targetScope = a1Ui.selection = null;
@@ -7462,20 +7472,26 @@ const habitApp = (() => {
   function daySumText(s) {
     const durTxt = (s.startAt && s.endAt)
       ? ' · ' + (s.est ? '约 ' : '') + fmtDur(trainElapsed(s)) : '';
-    if (!s.items.length) return durTxt ? '今天还没记录动作' + durTxt : '今天还没记录';
+    if (!s.items.length) return s.endAt ? '' : (durTxt ? '今天还没记录动作' + durTxt : '今天还没记录');
     const totals = trainingTotals(s);
     const { pendingN, warmN, vol } = totals;
-    const hint = pendingN && (selKey < todayKey || s.endAt)
-      ? ' · 部分工作组未勾选。若是旧记录漏记，请在动作编辑中勾选实际完成的组。' : '';
+    const hintText = pendingN && (selKey < todayKey || s.endAt)
+      ? '部分工作组未勾选。若是旧记录漏记，请在动作编辑中勾选实际完成的组。' : '';
+    if (s.endAt) return hintText;
     return s.items.length + ' 个计划动作 · ' + workProgressText(totals) +
-      (warmN ? '（含 ' + warmN + ' 组热身）' : '') + ' · 实际容量 ' + fmtVol(vol) + durTxt + hint;
+      (warmN ? '（含 ' + warmN + ' 组热身）' : '') + ' · 实际容量 ' + fmtVol(vol) + durTxt +
+      (hintText ? ' · ' + hintText : '');
   }
 
   function updateDaySum() {
     const s = state.sessions[selKey];
     if (!s) return;
     const el = $('#tDay .daysum');
-    if (el) el.textContent = daySumText(s);
+    if (el) {
+      const text = daySumText(s);
+      el.textContent = text;
+      el.hidden = !text;
+    }
   }
 
   function renderAll() {
@@ -7507,7 +7523,6 @@ const habitApp = (() => {
       $('#mode-'+f2View).focus({preventScroll:true});
       return;
     }
-    if (e.target.hasAttribute('data-f2-advice')) { $('#a1Open').click(); return; }
     if (e.target.hasAttribute('data-f2-back')) {
       bodyDosePart=null;
       renderRecovery();

@@ -105,7 +105,7 @@ module.exports.run=t=>{
   const s=sample(t);
   s.sessions[date].feedback.pre.soreness={recorded:true,observedAt:Date.now(),scores:{triceps:2}};
   const c=t.boot({seed:s});
-  c.click(c.$('[data-f2-advice]'));
+  c.click(c.$('#a1Open'));
   t.contains(c.$('#a1Panel').textContent,'暂缓进阶','多信号联动');
   t.eq(c.$('[data-a1-detail="original-0"] button'),null,'原方案只读');
   c.click(c.$('[data-a1="select-advice"]'));

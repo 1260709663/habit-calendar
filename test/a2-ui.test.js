@@ -25,7 +25,7 @@ module.exports.run = (t) => {
     const bytes = () => win.localStorage.getItem(STORE_KEY);
     const day = () => app.stored().sessions[date];
     click($('[data-tab="train"]'));
-    click($('#a2Today'));
+    click($('#a1Open'));
     return { ...app,action,bytes,day };
   };
   const a = open(seed);
@@ -107,7 +107,7 @@ module.exports.run = (t) => {
   d.click(d.$('#planEdit'));
   d.click(d.$('#abSwitch'));
   d.click(d.$('#planClose'));
-  d.click(d.$('#a2Today'));
+  d.click(d.$('#a1Open'));
   d.action('configure');
   t.eq(d.$('#a2Scope option[value="round"]'),null,'单轮不展示轮次选项');
   t.ok(d.stored().adaptive.exerciseTargets[scoped],'关闭轮转仍保留目标');

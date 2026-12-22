@@ -134,7 +134,8 @@ module.exports.run = async (t) => {
   };
   const reloaded = t.boot({ seed: saved });
   reloaded.goDay(-1);
-  t.contains(reloaded.$('#feedbackSummary').textContent, '上胸 0/10', '刷新后显示仍保存的细分反馈');
+  t.contains(reloaded.$('#feedbackSummary').textContent, '胸 8/10', '总结仍显示一级部位的主观刺激感');
+  t.notContains(reloaded.$('#feedbackSummary').textContent, '上胸 0/10', '总结只展示一级部位，不重复列细分');
   equal(reloaded.stored(), saved, '刷新不改动已保存快照');
   const target = t.boot({ seed: { schemaVersion: 4, sessions: {} } });
   await importFile(target, exported);

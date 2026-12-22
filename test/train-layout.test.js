@@ -5,7 +5,7 @@
 const PREFS = 'gym-ui-prefs-v1';
 const STORE = 'gym-log-v4';
 const HABIT = 'habit-calendar-v2';
-const FOLDS = ['tCalFold', 'tA1Fold', 'tD1Fold', 'tF1Fold'];
+const FOLDS = ['tCalFold', 'tD1Fold', 'tF1Fold'];
 
 module.exports.run = async (t) => {
   const dk = t.dk;
@@ -18,7 +18,7 @@ module.exports.run = async (t) => {
   });
   const snapshot = (app) => JSON.stringify([app.win.localStorage.getItem(STORE), app.win.localStorage.getItem(HABIT)]);
 
-  /* 1) 结构：四个面板都是独立 details，核心区与提示不被折叠包住 */
+  /* 1) 结构：三个分析面板是独立 details，A1 为静态入口卡片；核心区与提示不被折叠包住 */
   const app = t.boot({ seed: { sessions: {} }, habits: [{ id: 'h1', name: '阅读' }] });
   for (const id of FOLDS) {
     const el = app.$('#' + id);
@@ -26,6 +26,9 @@ module.exports.run = async (t) => {
     t.ok(!!app.$('#' + id + '>summary'), id + ' 有独立 summary');
     t.eq(el.open, true, id + ' 桌面默认展开');
   }
+  t.eq(app.$('#tA1Fold'), null, 'A1 不再是可折叠面板');
+  t.ok(!!app.$('#tA1Card') && app.$('#tA1Card').tagName !== 'DETAILS' && !!app.$('#tA1Card #a1Open'),
+    'A1 改为静态入口卡片，仍保留训练建议按钮');
   t.eq(app.$('#tDay .items').closest('details'), null, '动作列表不被折叠包裹');
   t.eq(app.$('#tDay .addtoggle').closest('details'), null, '添加动作入口不被折叠包裹');
   t.eq(app.$('#tDataWarn').closest('details'), null, '数据保护提示不被折叠隐藏');
@@ -136,14 +139,12 @@ module.exports.run = async (t) => {
   t.ok(week.trim().length > 0 && body.trim().length > 0, 'D1/F1 有渲染内容');
   panel.click(panel.$('#tD1Fold>summary'));
   panel.click(panel.$('#tF1Fold>summary'));
-  panel.click(panel.$('#tA1Fold>summary'));
   t.eq(panel.$('#tWeek').textContent, week, '折叠后 D1 内容不丢');
   t.eq(panel.$('#tBody').textContent, body, '折叠后 F1 内容不丢');
   panel.click(panel.$('#tD1Fold>summary'));
   panel.click(panel.$('#tF1Fold>summary'));
   t.eq(panel.$('#tWeek').textContent, week, '展开后 D1 正常');
   t.eq(panel.$('#tBody').textContent, body, '展开后 F1 正常');
-  panel.click(panel.$('#tA1Fold>summary'));
   panel.click(panel.$('#a1Open'));
   t.eq(panel.$('#a1Modal').hidden, false, 'A1 面板仍可打开');
   t.ok(panel.$('#a1Panel').textContent.trim().length > 0, 'A1 面板有内容');
