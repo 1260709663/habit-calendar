@@ -1496,6 +1496,7 @@ const habitApp = (() => {
   const MUSCLE_BY_ID = new Map(MUSCLES.map(([id, label, group]) => [id, { label, group }]));
   const MUSCLE_ROLES = { primary: '主要', secondary: '次要', stabilizer: '稳定' };
   const TRAINING_TYPES = { resistance: '抗阻', stability: '核心稳定', cardio: '有氧' };
+  const MOVEMENT_PATTERN = { compound: '复合', isolation: '孤立', stability: '核心稳定', cardio: '有氧' };
   const MAPPING_STATUS = { suggested: '标准建议', confirmed: '已确认', unresolved: '待确认' };
   const FUNCTION_TAGS = {
     trunk_stability: '躯干稳定', shoulder_stability: '肩关节稳定', isometric: '等长训练',
@@ -1790,7 +1791,7 @@ const habitApp = (() => {
   const feedbackScore = (v) => Number.isInteger(v) && v >= 0 && v <= 10 ? v : null;
   const muscleFeedbackKeys = [...PARTS, ...MUSCLE_BY_ID.keys()];
   const muscleLabel = (id) => MUSCLE_BY_ID.get(id)?.label || id;
-  const mappingKeys = ['familyId', 'exerciseId', 'trainingType', 'muscles', 'variant',
+  const mappingKeys = ['familyId', 'exerciseId', 'trainingType', 'movementPattern', 'muscles', 'variant',
     'mappingStatus', 'mappingVersion', 'unresolvedGroups', 'functionTags', 'mappingNote'];
 
   function normalizeMapping(raw, issues = null) {
@@ -1834,6 +1835,10 @@ const habitApp = (() => {
     }
     if (typeof raw.mappingNote === 'string' && raw.mappingNote.trim()) out.mappingNote = raw.mappingNote;
     else if (raw.mappingNote !== undefined && typeof raw.mappingNote !== 'string') invalid = true;
+    if (raw.movementPattern !== undefined) {
+      if (knownKey(MOVEMENT_PATTERN, raw.movementPattern)) out.movementPattern = raw.movementPattern;
+      else invalid = true;
+    }
     if (raw.mappingStatus === 'confirmed' && (unresolvedGroups.length ||
       (trainingType === 'resistance' && !muscles.primary.length))) invalid = true;
     if (issues && invalid) issues.fields += 1;
@@ -4043,7 +4048,19 @@ const habitApp = (() => {
       delta: feedbackScoreDelta(median, score) } };
   }
 
+  const ISOLATION_EXERCISE_IDS = new Set([
+    'seated_leg_curl',
+    'lying_leg_curl',
+    'pec_deck_fly',
+    'machine_rear_delt_fly',
+    'cable_lateral_raise',
+  ]);
+
   function isCompoundMapping(mapping) {
+    if (mapping?.movementPattern === 'compound') return true;
+    if (mapping?.movementPattern === 'isolation') return false;
+    if (mapping?.movementPattern === 'stability' || mapping?.movementPattern === 'cardio') return null;
+    if (ISOLATION_EXERCISE_IDS.has(mapping?.exerciseId)) return false;
     const groups = new Set(
       [...(mapping?.muscles?.primary || []), ...(mapping?.muscles?.secondary || [])]
         .map((id) => MUSCLE_BY_ID.get(id)?.group)

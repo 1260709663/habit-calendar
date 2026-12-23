@@ -36,6 +36,23 @@ module.exports.run = (t) => {
   const failure = { [toKey(new Date(failAt))]: day(failAt, [move('上斜卧推', '胸', [group(0), group(0)])]) };
   near(f1(failure, asOf).muscles.upper_chest.load, 2 * 1.25 * 2 ** (-(COMPOUND + FAIL_EXTRA) / (COMPOUND + FAIL_EXTRA)),
     'RIR 0 组按 ' + (COMPOUND + FAIL_EXTRA) + ' 小时半衰期衰减');
+  const at45 = asOf - COMPOUND * hour;
+  const oneGroup = move('单组复合测试', '胸', [group(2), group(2)], {
+    mappingStatus: 'suggested', mappingVersion: 1, trainingType: 'resistance', movementPattern: 'compound',
+    muscles: { primary: ['upper_chest'], secondary: [], stabilizer: [] } });
+  near(f1({ [toKey(new Date(at45))]: day(at45, [oneGroup]) }, asOf).muscles.upper_chest.load, 2 * 2 ** (-1),
+    'movementPattern=compound 时单肌群也按 ' + COMPOUND + ' 小时衰减');
+  const at27 = asOf - ISOLATION * hour;
+  const twoGroupIso = move('跨肌群孤立测试', '胸', [group(2), group(2)], {
+    mappingStatus: 'suggested', mappingVersion: 1, trainingType: 'resistance', movementPattern: 'isolation',
+    muscles: { primary: ['upper_chest', 'latissimus'], secondary: [], stabilizer: [] } });
+  near(f1({ [toKey(new Date(at27))]: day(at27, [twoGroupIso]) }, asOf).muscles.upper_chest.load, 2 * 2 ** (-1),
+    'movementPattern=isolation 时跨肌群也按 ' + ISOLATION + ' 小时衰减');
+  const fly = move('蝴蝶机夹胸', '胸', [group(2), group(2)], {
+    mappingStatus: 'suggested', mappingVersion: 1, trainingType: 'resistance', exerciseId: 'pec_deck_fly',
+    muscles: { primary: ['upper_chest', 'sternocostal_chest'], secondary: ['front_deltoid'], stabilizer: [] } });
+  near(f1({ [toKey(new Date(at27))]: day(at27, [fly]) }, asOf).muscles.upper_chest.load, 2 * 2 ** (-1),
+    '缺 movementPattern 的已知孤立动作按 ' + ISOLATION + ' 小时衰减');
   const old = f1({ [t.dk(-20)]: day(0, [bench(10)]) }, asOf);
   t.ok(old.overall.load > 0, '超过 10 天仍按指数衰减');
   t.eq(old.quality.precision.dateOnly, 1, '旧记录无结束时间走日期级参考');
